@@ -8,6 +8,7 @@ from django.views.decorators.http import require_POST
 from accounts.permissions import admin_required
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import F
 from .parsers.validate_game_cards import adventure_is_valid
 
 
@@ -28,8 +29,8 @@ class IndexView(generic.ListView):
 def adventure_game_card(request, title, card_id):
     adventure = get_object_or_404(Adventure, title=title)
     game_card = get_object_or_404(GameCard, adventure=adventure, card_id=card_id)
-    adventure.view_count += 1
-    adventure.save()
+    # One UPDATE: no lost counts, and a page view never rewrites the whole row.
+    Adventure.objects.filter(pk=adventure.pk).update(view_count=F('view_count') + 1)
     return render(request, 'adventures/adventure_game_card.html', {'game_card': game_card})
 
 

@@ -2,6 +2,9 @@ from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views import generic
+from django.views.decorators.http import require_POST
+
+from accounts.permissions import admin_required
 from django.utils import timezone
 
 from .models import Choice, Question
@@ -37,6 +40,8 @@ class ResultsView(generic.DetailView):
     template_name = 'polls/results.html'
 
 
+@admin_required
+@require_POST
 def vote(request, question_id):
     question = get_object_or_404(Question, pk=question_id)
     try:
@@ -56,6 +61,8 @@ def vote(request, question_id):
         return HttpResponseRedirect(reverse('polls:results', args=(question.id,)))
 
 
+@admin_required
+@require_POST
 def submit_question(request):
     try:
         question_text = request.POST['question_text']

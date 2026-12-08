@@ -104,6 +104,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 'X-CSRFToken': csrfToken,
             },
             body: formData
+        }).then(response => {
+            // The count was updated optimistically. If the vote was refused
+            // (rate limit, ban, bad request), reload to show the real one.
+            if (!response.ok) {
+                if (response.status === 429) {
+                    alert('Too many votes. Try again later.');
+                }
+                location.reload();
+            }
         });
     }
 });

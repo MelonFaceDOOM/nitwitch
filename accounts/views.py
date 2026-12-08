@@ -4,9 +4,10 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from .models import BannedIP
 from .permissions import admin_required
+from guard.admin_summary import recent_limited
 from photoalbums.models import ImageComment, PhotoAlbumComment, ImageAmbiguityVote, ImageCommentAmbiguityVote, PhotoAlbumCommentAmbiguityVote
 from articles.models import ArticleComment, ArticleCommentAmbiguityVote
-from django.views.decorators.csrf import csrf_exempt
+import ipaddress
 import json
 
 User = get_user_model()
@@ -36,6 +37,7 @@ def manage(request):
         'votes': votes_sorted,
         'banned_ips': banned_ips_sorted,
         'users': users,
+        'rate_limited': recent_limited(),
     }
     return render(request, 'accounts/manage.html', context)
 
@@ -78,7 +80,6 @@ def demote_user(request):
 
 
 
-@csrf_exempt
 @admin_required
 @require_POST
 def delete_object(request):
@@ -101,14 +102,7 @@ def delete_object(request):
             model_class = model_mapping[object_type]
             try:
                 obj = model_class.objects.get(id=object_id)
-                if "vote" in object_type.lower():
-                    ambiguity_object = obj.ambiguity_object
-                    if obj.vote_type == "increase":
-                        ambiguity_object.ambiguity -= 1
-                    elif obj.vote_type == "decrease":
-                        ambiguity_object.ambiguity += 1
-                    ambiguity_object.save()
-                obj.delete()
+                obj.delete()  # a vote's delete() also undoes its count
                 return JsonResponse({'status': 'success'})
             except model_class.DoesNotExist:
                 return JsonResponse({'status': 'error', 'message': 'Object not found'}, status=404)
@@ -125,8 +119,12 @@ def ban_ip(request):
     try:
         data = json.loads(request.body)
         ip_address = data.get('ip_address')
+        try:
+            ip_address = str(ipaddress.ip_address((ip_address or '').strip()))
+        except ValueError:
+            ip_address = None
         if ip_address:
-            BannedIP.objects.create(ip_address=ip_address)
+            BannedIP.objects.get_or_create(ip_address=ip_address)
             submission_object_types = [ImageComment, PhotoAlbumComment, ArticleComment, ImageAmbiguityVote,
                                  ImageCommentAmbiguityVote, PhotoAlbumCommentAmbiguityVote, ArticleCommentAmbiguityVote]
             for object_type in submission_object_types:

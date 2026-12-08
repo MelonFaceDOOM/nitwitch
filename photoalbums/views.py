@@ -7,7 +7,9 @@ from django.urls import reverse
 from django.shortcuts import get_object_or_404, render, redirect
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import Paginator
-from accounts.models import is_ip_banned
+from accounts.votes import vote_view_response
+from guard.ip import client_ip
+from guard.limits import rate_limit
 from accounts.permissions import admin_required
 from django.http import HttpResponseForbidden
 import json
@@ -34,7 +36,7 @@ ALBUM_PAGE_SIZE = 20
 def photoalbum(request, title, album_page):
     # paginate comments by url ?arg
     photoalbum = get_object_or_404(PhotoAlbum, title=title)
-    ip_address = request.META.get('REMOTE_ADDR')
+    ip_address = client_ip(request)
     votes = ImageAmbiguityVote.objects.filter(ip_address=ip_address, image__in=photoalbum.images.all())
     vote_dict = {vote.image_id: vote.vote_type for vote in votes}
     images = []
@@ -127,7 +129,7 @@ def get_image_meta_info(image):
 def image(request, image_id):
     image = get_object_or_404(PhotoAlbumImage, id=image_id)
     image_meta = get_image_meta_info(image)
-    ip_address = request.META.get('REMOTE_ADDR')
+    ip_address = client_ip(request)
     try:
         vote = ImageAmbiguityVote.objects.get(ip_address=ip_address, image_id=image_id)
     except ObjectDoesNotExist:
@@ -249,115 +251,55 @@ def delete_image(request, image_id):
     return HttpResponseRedirect(reverse('photoalbums:edit_photoalbum', args=(album_id,)))
 
 
-def execute_vote_logic(ambiguity_object, vote_object_type, ip_address, vote_type):
-    vote = vote_object_type.get_by_ambiguity_object(ambiguity_object=ambiguity_object)
-    created = False
-    if not vote:
-        vote = vote_object_type.objects.create(ip_address=ip_address, ambiguity_object=ambiguity_object, vote_type='increase')
-        created = True
-    # vote, created = vote_object_type.objects.get_or_create(ip_address=ip_address, ambiguity_object=ambiguity_object)
-    if vote_type == 'increase':
-        if not created and vote.vote_type == 'decrease':
-            vote.delete()
-            vote_object_type.create_with_ambiguity_object(ip_address=ip_address, ambiguity_object=ambiguity_object, vote_type='increase')
-            ambiguity_object.ambiguity += 2
-            ambiguity_object.save()
-        elif created:
-            vote.vote_type = 'increase'
-            vote.save()
-            ambiguity_object.ambiguity += 1
-            ambiguity_object.save()
-    elif vote_type == 'decrease':
-        if not created and vote.vote_type == 'increase':
-            vote.delete()
-            vote_object_type.create_with_ambiguity_object(ip_address=ip_address, ambiguity_object=ambiguity_object, vote_type='decrease')
-            ambiguity_object.ambiguity -= 2
-            ambiguity_object.save()
-        elif created:
-            vote.vote_type = 'decrease'
-            vote.save()
-            ambiguity_object.ambiguity -= 1
-            ambiguity_object.save()
-    elif vote_type == 'remove_decrease':
-        if not created and vote.vote_type == 'decrease':
-            vote.delete()
-            ambiguity_object.ambiguity += 1
-            ambiguity_object.save()
-    elif vote_type == 'remove_increase':
-        if not created and vote.vote_type == 'increase':
-            vote.delete()
-            ambiguity_object.ambiguity -= 1
-            ambiguity_object.save()
-
-
+@require_POST
+@rate_limit('vote', as_json=True)
 def ambiguity_vote(request):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        if is_ip_banned(ip_address):
-            return None
-        vote_type = request.POST.get('vote_type')
-        image_id = request.POST.get('ambiguity_object_id')
-        image = PhotoAlbumImage.objects.get(id=image_id)  # TODO: what if not found
-        execute_vote_logic(ambiguity_object=image, vote_object_type=ImageAmbiguityVote, ip_address=ip_address,
-                           vote_type=vote_type)
-        return JsonResponse({'status': 'success'})
+    return vote_view_response(request, PhotoAlbumImage, ImageAmbiguityVote)
 
 
+@require_POST
+@rate_limit('vote', as_json=True)
 def image_comment_ambiguity_vote(request):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        if is_ip_banned(ip_address):
-            return None
-        vote_type = request.POST.get('vote_type')
-        image_comment_id = request.POST.get('ambiguity_object_id')
-        image_comment = ImageComment.objects.get(id=image_comment_id)  # TODO: what if not found
-        execute_vote_logic(ambiguity_object=image_comment, vote_object_type=ImageCommentAmbiguityVote, ip_address=ip_address,
-                           vote_type=vote_type)
-        return JsonResponse({'status': 'success'})
+    return vote_view_response(request, ImageComment, ImageCommentAmbiguityVote)
 
 
+@require_POST
+@rate_limit('vote', as_json=True)
 def photoalbum_comment_ambiguity_vote(request):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        if is_ip_banned(ip_address):
-            return None
-        vote_type = request.POST.get('vote_type')
-        photoalbum_comment_id = request.POST.get('ambiguity_object_id')
-        photoalbum_comment = PhotoAlbumComment.objects.get(id=photoalbum_comment_id)  # TODO: what if not found
-        execute_vote_logic(ambiguity_object=photoalbum_comment, vote_object_type=PhotoAlbumCommentAmbiguityVote, ip_address=ip_address,
-                           vote_type=vote_type)
-        return JsonResponse({'status': 'success'})
+    return vote_view_response(request, PhotoAlbumComment, PhotoAlbumCommentAmbiguityVote)
 
 
+def _comment_text(request, field, model):
+    """The submitted comment, or None if it is empty or too long."""
+    text = (request.POST.get(field) or '').strip()
+    max_length = model._meta.get_field('comment_text').max_length
+    return text if text and len(text) <= max_length else None
+
+
+@require_POST
+@rate_limit('comment')
 def submit_image_comment(request, image_id):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        comment_text = request.POST.get('image_comment_text')
-        image = PhotoAlbumImage.objects.get(id=image_id)
-        if is_ip_banned(ip_address):
-            if is_ip_banned(ip_address):
-                return HttpResponseRedirect(reverse('photoalbums:image', args=(image.id,)))
-        try:
-            comment = ImageComment.objects.create(image=image, comment_text=comment_text, ip_address=ip_address)
-            return HttpResponseRedirect(reverse('photoalbums:image', args=(image.id,)) + f"#comment-{comment.id}")
-        except:
-            return HttpResponseRedirect(reverse('photoalbums:image', args=(image.id,)))
-
-        # return redirect('photoalbums:image', image_id=image.id, fragment=f'comment-{comment.id}')
+    image = get_object_or_404(PhotoAlbumImage, id=image_id)
+    image_url = reverse('photoalbums:image', args=(image.id,))
+    comment_text = _comment_text(request, 'image_comment_text', ImageComment)
+    ip_address = client_ip(request)
+    if not comment_text or not ip_address:
+        return HttpResponseRedirect(image_url)
+    comment = ImageComment.objects.create(image=image, comment_text=comment_text, ip_address=ip_address)
+    return HttpResponseRedirect(image_url + f"#comment-{comment.id}")
 
 
+@require_POST
+@rate_limit('comment')
 def submit_photoalbum_comment(request, photoalbum_id):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        comment_text = request.POST.get('photoalbum_comment_text')
-        photoalbum = PhotoAlbum.objects.get(id=photoalbum_id)
-        if is_ip_banned(ip_address):
-            return HttpResponseRedirect(reverse('photoalbums:photoalbum', args=(photoalbum.title,)))
-        try:
-            comment = PhotoAlbumComment.objects.create(photoalbum=photoalbum, comment_text=comment_text, ip_address=ip_address)
-            return HttpResponseRedirect(reverse('photoalbums:photoalbum', args=(photoalbum.title,)) + f"#comment-{comment.id}")
-        except:
-            return HttpResponseRedirect(reverse('photoalbums:photoalbum', args=(photoalbum.title,)))
+    photoalbum = get_object_or_404(PhotoAlbum, id=photoalbum_id)
+    album_url = reverse('photoalbums:photoalbum', args=(photoalbum.title,))
+    comment_text = _comment_text(request, 'photoalbum_comment_text', PhotoAlbumComment)
+    ip_address = client_ip(request)
+    if not comment_text or not ip_address:
+        return HttpResponseRedirect(album_url)
+    comment = PhotoAlbumComment.objects.create(photoalbum=photoalbum, comment_text=comment_text, ip_address=ip_address)
+    return HttpResponseRedirect(album_url + f"#comment-{comment.id}")
 
 
 def find_page_number_by_obj_id(paginator, obj_id):

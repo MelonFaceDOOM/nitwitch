@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import F
 from PIL import Image, ImageOps
 from io import BytesIO
 from django.core.files import File
@@ -101,12 +102,12 @@ class ImageAmbiguityVote(models.Model):
         unique_together = ('ip_address', 'image')
 
     def delete(self, *args, **kwargs):
-        parent_object = self.image
-        if self.vote_type == 'increase':
-            parent_object.ambiguity -= 1
-        elif self.vote_type == 'decrease':
-            parent_object.ambiguity += 1
-        parent_object.save()
+        # Undo this vote with one UPDATE on the parent, so a stale in-memory
+        # copy of the parent can never overwrite other people's votes.
+        undo = {'increase': -1, 'decrease': 1}.get(self.vote_type, 0)
+        if undo:
+            parent_model = self._meta.get_field('image').related_model
+            parent_model.objects.filter(pk=self.image_id).update(ambiguity=F('ambiguity') + undo)
         super().delete(*args, **kwargs)
 
     @property
@@ -119,11 +120,9 @@ class ImageAmbiguityVote(models.Model):
         self.image = value
 
     @classmethod
-    def get_by_ambiguity_object(cls, ambiguity_object):
-        try:
-            return cls.objects.get(image=ambiguity_object)
-        except:
-            return None
+    def get_by_ambiguity_object(cls, ambiguity_object, ip_address):
+        """This IP's vote on the object, or None."""
+        return cls.objects.filter(image=ambiguity_object, ip_address=ip_address).first()
 
     @classmethod
     def create_with_ambiguity_object(cls, ip_address, ambiguity_object, vote_type):
@@ -148,12 +147,12 @@ class ImageCommentAmbiguityVote(models.Model):
         unique_together = ('ip_address', 'image_comment')
 
     def delete(self, *args, **kwargs):
-        parent_object = self.image_comment
-        if self.vote_type == 'increase':
-            parent_object.ambiguity -= 1
-        elif self.vote_type == 'decrease':
-            parent_object.ambiguity += 1
-        parent_object.save()
+        # Undo this vote with one UPDATE on the parent, so a stale in-memory
+        # copy of the parent can never overwrite other people's votes.
+        undo = {'increase': -1, 'decrease': 1}.get(self.vote_type, 0)
+        if undo:
+            parent_model = self._meta.get_field('image_comment').related_model
+            parent_model.objects.filter(pk=self.image_comment_id).update(ambiguity=F('ambiguity') + undo)
         super().delete(*args, **kwargs)
 
     @property
@@ -165,11 +164,9 @@ class ImageCommentAmbiguityVote(models.Model):
         self.image_comment = value
 
     @classmethod
-    def get_by_ambiguity_object(cls, ambiguity_object):
-        try:
-            return cls.objects.get(image_comment=ambiguity_object)
-        except:
-            return None
+    def get_by_ambiguity_object(cls, ambiguity_object, ip_address):
+        """This IP's vote on the object, or None."""
+        return cls.objects.filter(image_comment=ambiguity_object, ip_address=ip_address).first()
 
     @classmethod
     def create_with_ambiguity_object(cls, ip_address, ambiguity_object, vote_type):
@@ -194,12 +191,12 @@ class PhotoAlbumCommentAmbiguityVote(models.Model):
         unique_together = ('ip_address', 'photoalbum_comment')
 
     def delete(self, *args, **kwargs):
-        parent_object = self.photoalbum_comment
-        if self.vote_type == 'increase':
-            parent_object.ambiguity -= 1
-        elif self.vote_type == 'decrease':
-            parent_object.ambiguity += 1
-        parent_object.save()
+        # Undo this vote with one UPDATE on the parent, so a stale in-memory
+        # copy of the parent can never overwrite other people's votes.
+        undo = {'increase': -1, 'decrease': 1}.get(self.vote_type, 0)
+        if undo:
+            parent_model = self._meta.get_field('photoalbum_comment').related_model
+            parent_model.objects.filter(pk=self.photoalbum_comment_id).update(ambiguity=F('ambiguity') + undo)
         super().delete(*args, **kwargs)
 
     @property
@@ -211,11 +208,9 @@ class PhotoAlbumCommentAmbiguityVote(models.Model):
         self.photoalbum_comment = value
 
     @classmethod
-    def get_by_ambiguity_object(cls, ambiguity_object):
-        try:
-            return cls.objects.get(photoalbum_comment=ambiguity_object)
-        except:
-            return None
+    def get_by_ambiguity_object(cls, ambiguity_object, ip_address):
+        """This IP's vote on the object, or None."""
+        return cls.objects.filter(photoalbum_comment=ambiguity_object, ip_address=ip_address).first()
 
     @classmethod
     def create_with_ambiguity_object(cls, ip_address, ambiguity_object, vote_type):

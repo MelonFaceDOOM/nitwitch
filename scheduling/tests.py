@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import ObjectDoesNotExist
@@ -20,7 +21,43 @@ def create_suggested_time(participant, start_time, end_time):
     return SuggestedTime.objects.create(event=participant.event, start_time=start_time, end_time=end_time)
 
 
+class AnonymousTests(TestCase):
+    """Changes need a site admin; anyone could once delete any event."""
+
+    def test_anonymous_cannot_change_anything(self):
+        event = create_event(title='keep me')
+        participant = create_participant(participant_name='p', event=event)
+        posts = [
+            (reverse('scheduling:submit_event'), {'title': 'spam'}),
+            (reverse('scheduling:delete_event'), {'event-id': event.id}),
+            (reverse('scheduling:add_participant', args=(event.id,)), {'participant-name': 'spam'}),
+            (reverse('scheduling:delete_participant'), {'participant-id': participant.id}),
+        ]
+        for url, data in posts:
+            response = self.client.post(url, data)
+            self.assertEqual(response.status_code, 302, url)
+            self.assertIn('/accounts/login/', response['Location'], url)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(Participant.objects.count(), 1)
+
+    def test_reading_is_public(self):
+        event = create_event(title='visible')
+        self.assertContains(self.client.get(reverse('scheduling:event', args=(event.id,))), 'visible')
+
+
 class eventTests(TestCase):
+    def setUp(self):
+        admin = get_user_model().objects.create_user('admin', 'admin@example.com', 'pw', is_staff=True)
+        self.client.force_login(admin)
+
+    def test_bad_time_is_not_a_500(self):
+        event = create_event(title='e')
+        participant = create_participant(participant_name='p', event=event)
+        url = reverse('scheduling:add_suggested_time', args=(participant.id,))
+        response = self.client.post(url, data={'start-time': 'soon', 'end-time': 'later'})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(SuggestedTime.objects.exists())
+
     def test_event_submit(self):
         title = "this is a test event"
         url = reverse('scheduling:submit_event')

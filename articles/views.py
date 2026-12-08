@@ -5,9 +5,15 @@ from django.views.decorators.http import require_POST
 from django.urls import reverse
 from django.shortcuts import get_object_or_404, render
 from django.core.paginator import Paginator
-from accounts.models import is_ip_banned
+from accounts.votes import vote_view_response
+from guard.ip import client_ip
+from guard.limits import rate_limit
+from django.db.models import F
 from accounts.permissions import admin_required
 from django.http import HttpResponseForbidden
+
+
+COMMENT_MAX_LENGTH = ArticleComment._meta.get_field('comment_text').max_length
 
 
 class IndexView(generic.ListView):
@@ -26,10 +32,11 @@ class IndexView(generic.ListView):
 
 def article(request, title):
     article = get_object_or_404(Article, title=title)
+    # One UPDATE, so concurrent views don't lose counts or overwrite edits.
+    Article.objects.filter(pk=article.pk).update(view_count=F('view_count') + 1)
     article.view_count += 1
-    article.save()
 
-    ip_address = request.META.get('REMOTE_ADDR')
+    ip_address = client_ip(request)
 
     _comments = ArticleComment.objects.filter(article=article)
     comment_votes = ArticleCommentAmbiguityVote.objects.filter(ip_address=ip_address,
@@ -108,32 +115,23 @@ def delete_article(request, article_id):
     return HttpResponseRedirect(reverse('articles:index'))
 
 
+@require_POST
+@rate_limit('comment')
 def submit_article_comment(request, article_id):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        comment_text = request.POST.get('article_comment_text')
-        article = get_object_or_404(Article, pk=article_id)
-        if is_ip_banned(ip_address):
-            return HttpResponseRedirect(reverse('articles:article', args=(article.title,)))
-        try:
-            comment = ArticleComment.objects.create(article=article, comment_text=comment_text, ip_address=ip_address)
-            return HttpResponseRedirect(reverse('articles:article', args=(article.title,)) + f"#comment-{comment.id}")
-        except:
-            return HttpResponseRedirect(reverse('articles:article', args=(article.title,)))
+    article = get_object_or_404(Article, pk=article_id)
+    article_url = reverse('articles:article', args=(article.title,))
+    comment_text = (request.POST.get('article_comment_text') or '').strip()
+    ip_address = client_ip(request)
+    if not comment_text or len(comment_text) > COMMENT_MAX_LENGTH or not ip_address:
+        return HttpResponseRedirect(article_url)
+    comment = ArticleComment.objects.create(article=article, comment_text=comment_text, ip_address=ip_address)
+    return HttpResponseRedirect(article_url + f"#comment-{comment.id}")
 
 
+@require_POST
+@rate_limit('vote', as_json=True)
 def article_comment_ambiguity_vote(request):
-    if request.method == 'POST':
-        ip_address = request.META.get('REMOTE_ADDR')
-        if is_ip_banned(ip_address):
-            return None
-        vote_type = request.POST.get('vote_type')
-        article_comment_id = request.POST.get('ambiguity_object_id')
-        article_comment = ArticleComment.objects.get(id=article_comment_id)  # TODO: what if not found
-        execute_vote_logic(ambiguity_object=article_comment, vote_object_type=ArticleCommentAmbiguityVote,
-                           ip_address=ip_address,
-                           vote_type=vote_type)
-        return JsonResponse({'status': 'success'})
+    return vote_view_response(request, ArticleComment, ArticleCommentAmbiguityVote)
 
 
 def find_page_number_by_obj_id(paginator, obj_id):
@@ -143,44 +141,3 @@ def find_page_number_by_obj_id(paginator, obj_id):
         if any(obj.id == obj_id for obj in page.object_list):
             return page_number
     return None
-
-
-def execute_vote_logic(ambiguity_object, vote_object_type, ip_address, vote_type):
-    vote = vote_object_type.get_by_ambiguity_object(ambiguity_object=ambiguity_object)
-    created = False
-    if not vote:
-        vote = vote_object_type.objects.create(ip_address=ip_address, ambiguity_object=ambiguity_object, vote_type='increase')
-        created = True
-    # vote, created = vote_object_type.objects.get_or_create(ip_address=ip_address, ambiguity_object=ambiguity_object)
-    if vote_type == 'increase':
-        if not created and vote.vote_type == 'decrease':
-            vote.delete()
-            vote_object_type.create_with_ambiguity_object(ip_address=ip_address, ambiguity_object=ambiguity_object, vote_type='increase')
-            ambiguity_object.ambiguity += 2
-            ambiguity_object.save()
-        elif created:
-            vote.vote_type = 'increase'
-            vote.save()
-            ambiguity_object.ambiguity += 1
-            ambiguity_object.save()
-    elif vote_type == 'decrease':
-        if not created and vote.vote_type == 'increase':
-            vote.delete()
-            vote_object_type.create_with_ambiguity_object(ip_address=ip_address, ambiguity_object=ambiguity_object, vote_type='decrease')
-            ambiguity_object.ambiguity -= 2
-            ambiguity_object.save()
-        elif created:
-            vote.vote_type = 'decrease'
-            vote.save()
-            ambiguity_object.ambiguity -= 1
-            ambiguity_object.save()
-    elif vote_type == 'remove_decrease':
-        if not created and vote.vote_type == 'decrease':
-            vote.delete()
-            ambiguity_object.ambiguity += 1
-            ambiguity_object.save()
-    elif vote_type == 'remove_increase':
-        if not created and vote.vote_type == 'increase':
-            vote.delete()
-            ambiguity_object.ambiguity -= 1
-            ambiguity_object.save()

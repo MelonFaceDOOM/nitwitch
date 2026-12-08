@@ -21,6 +21,8 @@ from .discord_oauth import (
     sync_guilds_from_oauth,
     upsert_discord_user_from_oauth,
 )
+from guard.limits import rate_limit
+
 from .models import DiscordUser, Endorsement, Guild, Movie, Rating, Review
 from .viewer import (
     COOKIE_MAX_AGE,
@@ -162,6 +164,12 @@ def _annotate_movies(qs):
     )
 
 
+def _viewer_key(request):
+    """Rate-limit movienights writes per Discord user (falls back to IP)."""
+    viewer = get_viewer(request)
+    return f'discord-{viewer.pk}' if viewer is not None else None
+
+
 def _viewer_verified(request):
     """True when OAuth completed with guilds scope (session has guild id list)."""
     return get_viewer(request) is not None and GUILD_IDS_SESSION_KEY in request.session
@@ -265,6 +273,7 @@ def discord_oauth_start(request):
 
 
 @require_GET
+@rate_limit('oauth', methods=None)
 def discord_oauth_callback(request):
     fallback = reverse('movienights:index')
     next_url = safe_next_path(
@@ -584,6 +593,7 @@ def _movie_payload(m: Movie) -> dict:
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_suggest(request, guild_id):
     hub = reverse('movienights:guild_hub', args=[guild_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, hub, 'suggest_error')
@@ -596,6 +606,7 @@ def movie_suggest(request, guild_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_remove(request, guild_id):
     hub = reverse('movienights:guild_hub', args=[guild_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, hub, 'remove_error')
@@ -613,6 +624,7 @@ def movie_remove(request, guild_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_endorse(request, guild_id, movie_id):
     detail = reverse('movienights:movie_detail', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, detail, 'endorse_error')
@@ -625,6 +637,7 @@ def movie_endorse(request, guild_id, movie_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_unendorse(request, guild_id, movie_id):
     detail = reverse('movienights:movie_detail', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, detail, 'unendorse_error')
@@ -637,6 +650,7 @@ def movie_unendorse(request, guild_id, movie_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_review(request, guild_id, movie_id):
     detail = reverse('movienights:movie_detail', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, detail, 'review_error')
@@ -660,6 +674,7 @@ def movie_review(request, guild_id, movie_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_rate(request, guild_id, movie_id):
     detail = reverse('movienights:movie_detail', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, detail, 'rating_error')
@@ -693,6 +708,7 @@ def movie_rate(request, guild_id, movie_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_rename(request, guild_id, movie_id):
     edit = reverse('movienights:movie_edit', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, edit, 'rename_error')
@@ -705,6 +721,7 @@ def movie_rename(request, guild_id, movie_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_transfer(request, guild_id, movie_id):
     edit = reverse('movienights:movie_edit', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, edit, 'transfer_error')
@@ -721,6 +738,7 @@ def movie_transfer(request, guild_id, movie_id):
 
 
 @require_POST
+@rate_limit('movienights_write', key=_viewer_key)
 def movie_change_date_watched(request, guild_id, movie_id):
     edit = reverse('movienights:movie_edit', args=[guild_id, movie_id])
     viewer, guild, denied = _member_or_redirect(request, guild_id, edit, 'date_error')

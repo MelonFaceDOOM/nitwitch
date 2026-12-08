@@ -74,6 +74,34 @@
         {% endfor %}
     </table>
 
+    <h2 class="manage-subtitle">Rate limits hit (last 24 hours)</h2>
+    <table class="manage-table">
+        <tr>
+            <th>Scope</th>
+            <th>Who</th>
+            <th>Hits / limit</th>
+            <th>Window</th>
+            <th>Last hit</th>
+            <th>Action</th>
+        </tr>
+        {% for bucket in rate_limited %}
+        <tr>
+            <td>{{ bucket.scope }}</td>
+            <td>{{ bucket.who }}</td>
+            <td>{{ bucket.hits }} / {{ bucket.limit }}</td>
+            <td>{{ bucket.window_label }}</td>
+            <td>{{ bucket.last_hit|date:"Y-m-d H:i" }}</td>
+            <td>
+                {% if bucket.who_is_ip %}
+                <button class="admin-link-button" onclick="banIP('{{ bucket.who }}')">Ban IP</button>
+                {% endif %}
+            </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6">None.</td></tr>
+        {% endfor %}
+    </table>
+
     <h2 class="manage-subtitle">Banned IPs</h2>
     <table class="manage-table">
         <tr>

@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'storages',
     'accounts',
+    'guard',
     'allauth',
     'allauth.account',
     'allauth.socialaccount'
@@ -182,6 +183,11 @@ ACCOUNT_RATE_LIMITS = {
 # on prod set TRUSTED_CLIENT_IP_HEADER=X-Real-IP in .env, provided nginx sets
 # that header itself (`include proxy_params;` does). Unset in dev.
 ALLAUTH_TRUSTED_CLIENT_IP_HEADER = os.environ.get('TRUSTED_CLIENT_IP_HEADER') or None
+# The site's own per-IP code (comments, votes, bans, guard.rate_limit) reads
+# the same header through guard.ip.client_ip.
+GUARD_CLIENT_IP_HEADER = ALLAUTH_TRUSTED_CLIENT_IP_HEADER
+# Per-scope overrides of guard.limits.DEFAULT_RATES, e.g. {'comment': '3/10m'}.
+GUARD_RATES = {}
 
 # allauth's rate limits are counted in the cache, so the cache must be shared
 # by every gunicorn worker. Database cache: run `manage.py createcachetable`

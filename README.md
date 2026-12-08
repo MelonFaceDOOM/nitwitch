@@ -188,6 +188,69 @@ SMTP via **Amazon SES**.
 Pricing is usage-based (pennies per thousand). No monthly minimum for SMTP at
 typical hobby volume.
 
+## Abuse protection (rate limits and bans)
+
+Everything the public can write to goes through one mechanism, the `guard`
+app:
+
+- **`guard.ip.client_ip(request)`** is the only place that decides a visitor's
+  IP. Behind nginx, `REMOTE_ADDR` is nginx itself, so on prod set
+  `TRUSTED_CLIENT_IP_HEADER=X-Real-IP` in `.env`, and make sure the nginx site
+  sets that header itself (`include proxy_params;` or
+  `proxy_set_header X-Real-IP $remote_addr;`). Behind a Cloudflare proxy use
+  `CF-Connecting-IP` instead. allauth's login/signup limits read the same
+  setting. Until it is set, every visitor shares nginx's address: one ban or
+  one busy commenter would affect everyone.
+- **`@rate_limit('<scope>')`** counts hits in Postgres (`guard_ratebucket`,
+  one atomic upsert per rate), so limits hold across gunicorn workers. It also
+  refuses IPs in the ban list with 403. Over the limit it answers 429 with
+  `Retry-After` (JSON for the vote endpoints).
+- **Rates** live in one place, `DEFAULT_RATES` in
+  [`guard/limits.py`](guard/limits.py): comments `5/10m,30/d` per IP, votes
+  `60/h,300/d` per IP, movienights writes `30/m,500/d` per Discord user,
+  Discord OAuth callbacks `20/10m` per IP. Override per scope with
+  `GUARD_RATES` in settings; `GUARD_ENABLED = False` stops counting (bans
+  still apply).
+- **`/admin-controls/manage/`** lists the counters that went over their limit
+  in the last 24 hours, with a Ban IP button.
+
+Polls and scheduling are readable by anyone, but creating, voting, editing
+and deleting there now need an admin.
+
+### Deploying it
+
+```bash
+python manage.py migrate            # creates guard_ratebucket
+python manage.py createcachetable   # allauth's limits use the database cache
+```
+
+Clear old counters once a day (cron or a systemd timer):
+
+```bash
+python manage.py guard_cleanup      # keeps the last 3 days
+```
+
+### nginx: the outer layer
+
+The app-level limits are per action. A coarse per-IP request limit in nginx
+keeps floods off gunicorn entirely. Something like this, in `http {}`:
+
+```nginx
+limit_req_zone $binary_remote_addr zone=nitwitch_all:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=nitwitch_post:10m rate=1r/s;
+```
+
+and in the site's `location /`:
+
+```nginx
+limit_req zone=nitwitch_all burst=40 nodelay;
+limit_req_status 429;
+client_max_body_size 20m;
+```
+
+(Add `limit_req zone=nitwitch_post burst=10 nodelay;` in a location that only
+matches write endpoints, if you want POSTs held tighter.)
+
 ## Dependencies
 
 Install extras used by the tunnel and env loading:
