@@ -2292,6 +2292,12 @@ it's important that they are defined at the end of the css file so that they can
   text-align: left;
 }
 
+/* The page script hides controls with the hidden attribute; .mn-btn and the
+   toolbar rows set display, which would otherwise win. */
+.rw [hidden] {
+  display: none !important;
+}
+
 .rw-meta {
   margin: 0;
   font-size: var(--mn-meta);
