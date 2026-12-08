@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 User = get_user_model()
@@ -158,3 +158,13 @@ class RateLimitTests(AuthTestCase):
         response = self.client.post(reverse('account_reset_password'), {'email': 'alice@example.com'})
         self.assertEqual(response.status_code, 429)
         self.assertContains(response, 'Too Many Requests', status_code=429)
+
+
+class RateLimitSettingsTests(SimpleTestCase):
+    def test_one_rate_per_kind_per_action(self):
+        # allauth < 65.20 (all the server's Python 3.10 can run) keeps every
+        # rate of one kind in a single counter, double-counting requests.
+        from django.conf import settings
+        for action, spec in settings.ACCOUNT_RATE_LIMITS.items():
+            kinds = [rate.strip().rsplit('/', 1)[-1] for rate in spec.split(',')]
+            self.assertEqual(len(kinds), len(set(kinds)), f'{action}: {spec}')

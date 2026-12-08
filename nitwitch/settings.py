@@ -164,18 +164,22 @@ ACCOUNT_LOGOUT_REDIRECT_URL = 'index'
 # can't be used to spam inboxes or brute-force logins. Format is
 # "<count>/<period>/<ip|key|user>", comma-separated; "key" is the submitted
 # email address. Anything not listed keeps allauth's default.
+# Keep to ONE rate per kind (ip / key / user) for each action: allauth before
+# 65.20 (the newest that runs on the server's Python 3.10 is 65.19.7) stores
+# all rates of one kind in a single counter, so '3/m/ip,10/h/ip' would count
+# every request twice and refuse at half the intended number.
 ACCOUNT_RATE_LIMITS = {
     # Each signup can send a confirmation (or "account already exists") email.
-    'signup': '3/m/ip,10/h/ip',
+    'signup': '3/10m/ip',
     # Login attempts in general, and failed ones per IP / per email.
-    'login': '10/m/ip,60/h/ip',
+    'login': '30/10m/ip',
     'login_failed': '10/m/ip,5/5m/key',
     # Password reset requests: each one sends an email.
-    'reset_password': '3/m/ip,10/h/ip,3/h/key',
+    'reset_password': '3/10m/ip,3/h/key',
     # The page the reset link opens.
     'reset_password_from_key': '10/m/ip',
     # Re-sending the confirmation email (e.g. logging in while unverified).
-    'confirm_email': '1/3m/key,5/d/key',
+    'confirm_email': '1/3m/key',
 }
 
 # Per-IP limits need the real client IP. Behind nginx, REMOTE_ADDR is nginx
