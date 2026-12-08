@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% comment %}
+Any allauth page not overridden in templates/account/ renders inside the site
+layout instead of allauth's bare default page (django-allauth >= 0.58 no longer
+extends the project's base.html on its own).
+{% endcomment %}
+{% block content %}{% endblock %}

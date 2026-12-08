@@ -13,7 +13,6 @@ https://docs.djangoproject.com/en/3.2/ref/settings/
 import os
 from pathlib import Path
 import config
-from django.core.files.storage import FileSystemStorage
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -56,6 +55,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Required by django-allauth >= 0.56.
+    'allauth.account.middleware.AccountMiddleware',
 ]
 
 ROOT_URLCONF = 'nitwitch.urls'
@@ -132,8 +133,6 @@ TIME_ZONE = 'America/New_York'
 
 USE_I18N = True
 
-USE_L10N = True
-
 USE_TZ = True
 
 
@@ -152,14 +151,47 @@ AUTHENTICATION_BACKENDS = (
     "allauth.account.auth_backends.AuthenticationBackend",
 )
 SITE_ID = 1
-ACCOUNT_EMAIL_REQUIRED = True
-ACCOUNT_USERNAME_REQUIRED = False
-ACCOUNT_SIGNUP_PASSWORD_ENTER_TWICE = True
+# Log in by email; sign up with email + password typed twice, no username.
+ACCOUNT_LOGIN_METHODS = {'email'}
+ACCOUNT_SIGNUP_FIELDS = ['email*', 'password1*', 'password2*']
 ACCOUNT_SESSION_REMEMBER = True
-ACCOUNT_AUTHENTICATION_METHOD = 'email'
 ACCOUNT_UNIQUE_EMAIL = True
 LOGIN_REDIRECT_URL = 'index'
 ACCOUNT_LOGOUT_REDIRECT_URL = 'index'
+
+# Throttle the views that send mail (Amazon SES) or check passwords, so they
+# can't be used to spam inboxes or brute-force logins. Format is
+# "<count>/<period>/<ip|key|user>", comma-separated; "key" is the submitted
+# email address. Anything not listed keeps allauth's default.
+ACCOUNT_RATE_LIMITS = {
+    # Each signup can send a confirmation (or "account already exists") email.
+    'signup': '3/m/ip,10/h/ip',
+    # Login attempts in general, and failed ones per IP / per email.
+    'login': '10/m/ip,60/h/ip',
+    'login_failed': '10/m/ip,5/5m/key',
+    # Password reset requests: each one sends an email.
+    'reset_password': '3/m/ip,10/h/ip,3/h/key',
+    # The page the reset link opens.
+    'reset_password_from_key': '10/m/ip',
+    # Re-sending the confirmation email (e.g. logging in while unverified).
+    'confirm_email': '1/3m/key,5/d/key',
+}
+
+# Per-IP limits need the real client IP. Behind nginx, REMOTE_ADDR is nginx
+# itself (or empty for a unix socket, which makes allauth refuse with 403), so
+# on prod set TRUSTED_CLIENT_IP_HEADER=X-Real-IP in .env, provided nginx sets
+# that header itself (`include proxy_params;` does). Unset in dev.
+ALLAUTH_TRUSTED_CLIENT_IP_HEADER = os.environ.get('TRUSTED_CLIENT_IP_HEADER') or None
+
+# allauth's rate limits are counted in the cache, so the cache must be shared
+# by every gunicorn worker. Database cache: run `manage.py createcachetable`
+# once per database (the test runner does this itself).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'django_cache',
+    },
+}
 
 
 # STATIC/STORAGE
@@ -168,9 +200,17 @@ MEDIA_URL = '/media/'
 STATICFILES_DIRS = (os.path.join(BASE_DIR, config.STATICFILES_LOCATION),)
 # collectstatic destination (e.g. nginx alias /var/www/static). Set in config.py on prod.
 STATIC_ROOT = getattr(config, 'STATIC_ROOT', None)
-DEFAULT_FILE_STORAGE = 'django.core.files.storage.FileSystemStorage'
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        # S3 instead: 'BACKEND': 'custom_storages.MediaStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        # S3 instead: 'BACKEND': 'custom_storages.StaticStorage',
+    },
+}
 MEDIA_ROOT = os.path.join(BASE_DIR, config.MEDIAFILES_LOCATION)
-# DEFAULT_FILE_STORAGE = 'custom_storages.MediaStorage'
 # AWS_ACCESS_KEY_ID = config.AWS_ACCESS_KEY_ID
 # AWS_SECRET_ACCESS_KEY = config.AWS_SECRET_ACCESS_KEY
 # AWS_STORAGE_BUCKET_NAME = config.AWS_STORAGE_BUCKET_NAME
@@ -198,8 +238,6 @@ else:
         'www.nitwitch.ddns.net',
         'www.nitiwtch.ddns.net',
     ]
-    # STATICFILES_STORAGE = 'custom_storages.StaticStorage'
-    # this is a subclass of S3Boto3Storage and will route static files to the AWS static bucket
 
     # Prod: users must click the link in a confirmation email before they can log
     # in. New accounts are non-admin; an existing admin promotes them later.
