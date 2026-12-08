@@ -251,6 +251,99 @@ client_max_body_size 20m;
 (Add `limit_req zone=nitwitch_post burst=10 nodelay;` in a location that only
 matches write endpoints, if you want POSTs held tighter.)
 
+## Rare words browser (`/rarewords/`)
+
+The `wordbrowser` app shows the rare words, phrases and old meanings in each
+book of a library built offline by the `rarewords` package (a private repo,
+MelonFaceDOOM/rarewords). The site only reads the library: one SQLite file,
+replaced as a whole when books are added. Nothing about it is in Postgres.
+
+- `RAREWORDS_LIBRARY` (in `.env`; default `/mnt/md0/rarewords/library.sqlite`)
+  is the path the site reads. On the server it is a symlink to a dated copy.
+- If the file or the package is missing, `/rarewords/` answers 503 and the
+  rest of the site is unaffected.
+- Every cache (in-process lists, the 7-day browser cache on the JSON API, the
+  ETags) is keyed on the file's identity, so installing a new library needs no
+  restart and no cache clearing.
+- The JSON endpoints share the `rarewords_api` rate (`600/10m,3000/d` per IP).
+- The site's copy of the credits is `/rarewords/credits/`. The library's
+  `LICENSING.md` says what each source requires; keep the two in step.
+
+### Installing the package on the server (once)
+
+`rarewords` needs Python 3.11 or newer, so the site's venv must be on 3.12
+first (see "Python 3.12 on the server" below). Then, with a GitHub deploy key
+or token that can read the private repo:
+
+```bash
+cd ~ && git clone https://github.com/MelonFaceDOOM/rarewords.git
+~/nitwitch/venv/bin/pip install ~/rarewords      # lxml, syntok, wordfreq, nltk
+```
+
+It is not in `requirements.txt` because pip could not fetch a private repo
+there. Update it with `git -C ~/rarewords pull` and the same `pip install`.
+The NLTK WordNet data is only needed to build libraries, not to read them.
+
+### Adding books (a new library)
+
+Build the library on the PC as usual, then copy it up and install it:
+
+```bash
+scp data/library.sqlite server:~/library-new.sqlite          # from the PC
+cd ~/nitwitch && venv/bin/python manage.py rarewords_install ~/library-new.sqlite
+```
+
+`rarewords_install` copies the file next to `RAREWORDS_LIBRARY` as
+`library-YYYYMMDD-HHMMSS.sqlite`, runs an integrity check, opens it the way
+the site will, then swaps the symlink atomically. It keeps the last three
+copies; to roll back, run it again with an older one:
+
+```bash
+venv/bin/python manage.py rarewords_install /mnt/md0/rarewords/library-20261201-101500.sqlite
+```
+
+The gunicorn user needs read access to the folder and files only. Never put
+`books/`, `books_text/` or test libraries on the server.
+
+### Static files after a deploy
+
+`style.css` and the `static/wordbrowser/*.js` files keep their names between
+deploys, so browsers may use an old copy for a while. After changing them,
+run `collectstatic` as usual; a visitor who sees a broken page fixes it with
+a hard reload.
+
+## Python 3.12 on the server
+
+Ubuntu 22.04 ships Python 3.10. `requirements.txt` works on both; `rarewords`
+needs 3.12 (or 3.11).
+
+```bash
+sudo add-apt-repository ppa:deadsnakes/ppa
+sudo apt update
+sudo apt install python3.12 python3.12-venv python3.12-dev build-essential libpq-dev
+```
+
+Find the venv gunicorn uses (`ExecStart=` in `systemctl cat gunicorn`; below
+assumed `~/nitwitch/venv`). A venv cannot be renamed (its scripts, gunicorn
+included, carry its path), so set the old one aside and build the new one in
+its place. The site is down for the few minutes `pip install` takes:
+
+```bash
+cd ~/nitwitch
+sudo systemctl stop gunicorn
+mv venv venv310
+python3.12 -m venv venv
+venv/bin/python -m pip install --upgrade pip wheel
+venv/bin/python -m pip install -r requirements.txt
+venv/bin/python manage.py check
+sudo systemctl start gunicorn && systemctl status gunicorn --no-pager
+```
+
+To roll back: `sudo systemctl stop gunicorn`, `mv venv venv312-broken`,
+`mv venv310 venv`, `sudo systemctl start gunicorn`. Once on 3.12, `asgiref`
+and `django-allauth` can move up to 3.13.0 and 65.23.1 (pinned lower because
+3.10 cannot run them).
+
 ## Dependencies
 
 Install extras used by the tunnel and env loading:

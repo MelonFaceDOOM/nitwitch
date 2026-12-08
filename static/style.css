@@ -2286,3 +2286,201 @@ it's important that they are defined at the end of the css file so that they can
     grid-column: 1/7;
   }
 }
+/**********************************************************/
+/* rare words browser — built on the movienights panel theme (.mn) */
+.article-page-content.rw {
+  text-align: left;
+}
+
+.rw-meta {
+  margin: 0;
+  font-size: var(--mn-meta);
+  line-height: var(--mn-lh);
+  color: #6b6257;
+}
+
+.rw-footer {
+  font-size: 12px;
+  line-height: 18px;
+  color: #6b6257;
+}
+
+.rw-footer a,
+.rw a {
+  color: var(--mn-ink);
+}
+
+.rw-books .rw-book-title {
+  display: block;
+  font-size: var(--mn-body);
+}
+
+.rw-books tr[hidden] {
+  display: none;
+}
+
+.rw-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+  margin-bottom: 13px;
+}
+
+.rw-tab {
+  font: inherit;
+  font-size: var(--mn-body);
+  line-height: var(--mn-lh);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 0;
+  color: var(--mn-ink);
+  cursor: pointer;
+}
+
+.rw-tab--secondary {
+  font-size: var(--mn-meta);
+  color: #6b6257;
+}
+
+.rw-tab.is-active {
+  border-bottom-color: var(--mn-accent);
+  color: var(--mn-accent);
+}
+
+.rw-tab:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.rw-tab-count {
+  font-size: 12px;
+  color: #6b6257;
+}
+
+.rw-about {
+  margin: 0 0 13px 0;
+  font-size: var(--mn-meta);
+  line-height: var(--mn-lh);
+}
+
+.rw-rarity {
+  margin-bottom: 13px;
+}
+
+.rw-rarity[hidden] {
+  display: none;
+}
+
+.rw-entries {
+  display: flex;
+  flex-direction: column;
+}
+
+.rw-entry {
+  padding: 13px 0;
+  border-top: 1px solid var(--grey);
+}
+
+.rw-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.rw-word {
+  font-size: 20px;
+  line-height: var(--mn-lh);
+  font-weight: bold;
+}
+
+.rw-headword,
+.rw-known {
+  font-size: var(--mn-meta);
+  color: #6b6257;
+}
+
+.rw-tag {
+  font-size: 12px;
+  line-height: 18px;
+  padding: 0 6px;
+  border: 1px solid #6b6257;
+  color: #6b6257;
+}
+
+.rw button.rw-know {
+  margin-left: auto;
+  font-size: var(--mn-meta);
+}
+
+.rw-def {
+  margin: 4px 0 0 0;
+  font-size: var(--mn-body);
+  line-height: var(--mn-lh);
+}
+
+.rw-def-note {
+  font-size: var(--mn-meta);
+  color: #6b6257;
+}
+
+.rw-use {
+  margin: 8px 0 0 0;
+  padding-left: 13px;
+  border-left: 3px double #6b6257;
+}
+
+.rw-sentence {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: var(--mn-body);
+  line-height: var(--mn-lh);
+}
+
+.rw-hit {
+  background: none;
+  color: var(--mn-accent);
+  font-weight: bold;
+}
+
+.rw-context {
+  display: none;
+  color: #6b6257;
+}
+
+.rw-use--open .rw-context {
+  display: inline;
+}
+
+.rw-where {
+  margin: 2px 0 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #6b6257;
+}
+
+.rw .rw-where button.mn-link-btn,
+.rw button.rw-more-uses {
+  font-size: 12px;
+}
+
+.rw-more-uses {
+  margin-top: 6px;
+}
+
+.rw-prose p {
+  font-size: var(--mn-body);
+  line-height: var(--mn-lh);
+  margin: 0 0 13px 0;
+}
+
+.rw-prose h2 {
+  margin-top: 26px;
+}
+
+@media (max-width: 700px) {
+  .rw button.rw-know {
+    margin-left: 0;
+  }
+}

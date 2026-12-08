@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     'storages',
     'accounts',
     'guard',
+    'wordbrowser',
     'allauth',
     'allauth.account',
     'allauth.socialaccount'
@@ -190,6 +191,9 @@ ALLAUTH_TRUSTED_CLIENT_IP_HEADER = os.environ.get('TRUSTED_CLIENT_IP_HEADER') or
 # The site's own per-IP code (comments, votes, bans, guard.rate_limit) reads
 # the same header through guard.ip.client_ip.
 GUARD_CLIENT_IP_HEADER = ALLAUTH_TRUSTED_CLIENT_IP_HEADER
+# Rare words browser: the library file built offline by the rarewords
+# package. Point it at a symlink so a new library can be swapped in.
+RAREWORDS_LIBRARY = os.environ.get('RAREWORDS_LIBRARY', '/mnt/md0/rarewords/library.sqlite')
 # Per-scope overrides of guard.limits.DEFAULT_RATES, e.g. {'comment': '3/10m'}.
 GUARD_RATES = {}
 

@@ -1,0 +1,69 @@
+{% extends "wordbrowser/base_rw.html" %}
+{% load static %}
+
+{% block rw_head %}
+<script defer src="{% static 'wordbrowser/index.js' %}"></script>
+{% endblock %}
+
+{% block rw_body %}
+<section class="mn-panel">
+  <header class="mn-header">
+    <h1>Rare words</h1>
+    <p class="mn-subhead">
+      Look up the words in a book after reading instead of during. Each book lists its rare words,
+      unusual phrases and everyday words used in an old meaning, in the order they appear, with the
+      sentence each is used in and a definition fitted to it.
+    </p>
+  </header>
+</section>
+
+<section class="mn-panel">
+  <div class="mn-toolbar">
+    <div class="mn-toolbar-row">
+      <label class="mn-sr-only" for="rw-filter">Search by title or author</label>
+      <input class="mn-input mn-input--wide" id="rw-filter" type="search" placeholder="Title or author" autocomplete="off">
+      <label class="mn-filter-label" for="rw-sort">Sort</label>
+      <select class="mn-input" id="rw-sort">
+        <option value="title">Title</option>
+        <option value="author">Author</option>
+        <option value="year">Year</option>
+        <option value="words">Rare words</option>
+      </select>
+    </div>
+    <p class="rw-meta" id="rw-shown">{{ total.books }} books.</p>
+  </div>
+  <div class="mn-table-wrap">
+    <table class="mn-table rw-books">
+      <thead>
+        <tr>
+          <th>Book</th>
+          <th class="mn-col-num">Year</th>
+          <th class="mn-col-num" title="Words known by at most {{ cutoff_percent }}% of people">Rare words</th>
+          <th class="mn-col-num">Phrases</th>
+          <th class="mn-col-num" title="Everyday words used in an old meaning">Old meanings</th>
+        </tr>
+      </thead>
+      <tbody id="rw-book-rows">
+        {% for book in books %}
+        <tr data-title="{{ book.title|lower }}" data-author="{{ book.surname|lower }} {{ book.author|lower }}"
+            data-year="{{ book.year|default:'' }}" data-words="{{ book.at_default.words }}"
+            data-search="{{ book.full_title|lower }} {{ book.author|lower }}">
+          <td>
+            <a class="rw-book-title" href="{% url 'wordbrowser:book' book.key %}">{{ book.title }}</a>
+            <span class="rw-meta">{{ book.author }}</span>
+          </td>
+          <td class="mn-col-num">{{ book.year|default:'' }}</td>
+          <td class="mn-col-num">{{ book.at_default.words }}</td>
+          <td class="mn-col-num">{{ book.at_default.phrases }}</td>
+          <td class="mn-col-num">{{ book.counts.senses|default:0 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="rw-meta">
+    Counts are at the default setting: words known by at most {{ cutoff_percent }}% of people.
+    Every book is in the public domain in the USA.
+  </p>
+</section>
+{% endblock %}

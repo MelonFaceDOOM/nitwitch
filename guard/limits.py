@@ -42,6 +42,8 @@ DEFAULT_RATES = {
     'movienights_write': '30/m,500/d',
     # Discord OAuth round trips (each IP): each one calls Discord's API.
     'oauth': '20/10m',
+    # Rare words browser JSON (each IP): reading sentences costs some CPU.
+    'rarewords_api': '600/10m,3000/d',
 }
 
 _RATE_RE = re.compile(r'^\s*(\d+)\s*/\s*(\d*)\s*([smhd])\s*$')

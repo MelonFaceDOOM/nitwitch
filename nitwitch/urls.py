@@ -33,4 +33,5 @@ urlpatterns = [
     path('movienights/', include('movienights.urls')),
     path('adventures/', include('adventures.urls')),
     path('wmvi/', include('wmvi.urls')),
+    path('rarewords/', include('wordbrowser.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

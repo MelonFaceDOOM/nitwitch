@@ -1,0 +1,73 @@
+{% extends "wordbrowser/base_rw.html" %}
+
+{% block rw_body %}
+<section class="mn-panel rw-prose">
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">Rare words</a> / Credits</p>
+  <header class="mn-header">
+    <h1>Credits and licences</h1>
+    <p class="mn-subhead">This site is free and non-commercial. It is built on the following work.</p>
+  </header>
+
+  <h2 class="mn-section-title">Word knowledge: &ldquo;known by N% of people&rdquo;</h2>
+  <p>
+    Brysbaert, M., Mandera, P., McCormick, S. F., &amp; Keuleers, E. (2019). Word prevalence norms for
+    62,000 English lemmas. <i>Behavior Research Methods</i>, 51, 467&ndash;479.
+    <a href="https://doi.org/10.3758/s13428-018-1077-9">doi:10.3758/s13428-018-1077-9</a>.
+    Data: <a href="https://osf.io/g4xrt/">osf.io/g4xrt</a>, licensed
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.
+  </p>
+  <p>
+    Every &ldquo;known by&rdquo; score on this site is adapted from these norms: measured directly, or
+    estimated from the norms through word frequency, familiarity ratings or a related word. The scores
+    are offered under the same licence,
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.
+  </p>
+  <p>
+    Brysbaert, M., Martínez, G., &amp; Reviriego, P. (2025). Moving beyond word frequency based on tally
+    counting: AI-generated familiarity estimates of words and phrases are an interesting additional index
+    of language knowledge. <i>Behavior Research Methods</i>, 57, 28.
+    <a href="https://doi.org/10.3758/s13428-024-02561-7">doi:10.3758/s13428-024-02561-7</a>.
+    Data: <a href="https://osf.io/c2yef/">osf.io/c2yef</a>, licensed
+    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+  </p>
+
+  <h2 class="mn-section-title">Definitions</h2>
+  <p>
+    Definitions and usage labels come from <a href="https://en.wiktionary.org/">Wiktionary</a>, through
+    <a href="https://kaikki.org/">Kaikki.org</a> (Tatu Ylonen, &ldquo;Wiktextract: Wiktionary as
+    Machine-Readable Structured Data&rdquo;, LREC 2022), licensed
+    <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. They have been changed:
+    long definitions are cut to 300 characters. Where a word has several definitions, a language model
+    (Anthropic&rsquo;s Claude) picked the one that fits the sentence; the text shown is Wiktionary&rsquo;s.
+  </p>
+  <p>
+    WordNet 3.0 is used as a second dictionary. WordNet 3.0 Copyright 2006 by Princeton University.
+    All rights reserved. THIS SOFTWARE AND DATABASE IS PROVIDED &ldquo;AS IS&rdquo; AND PRINCETON
+    UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR IMPLIED.
+    <a href="https://wordnet.princeton.edu/license-and-commercial-use">WordNet licence</a>.
+  </p>
+
+  <h2 class="mn-section-title">Word frequencies</h2>
+  <p>
+    Robyn Speer, <a href="https://github.com/rspeer/wordfreq">wordfreq</a>: data licensed
+    <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. wordfreq is built from
+    <a href="http://books.google.com/ngrams">Google Books Ngrams</a>, the Leeds Internet Corpus, Wikipedia,
+    ParaCrawl, OpenSubtitles 2018 (<a href="http://www.opensubtitles.org/">opensubtitles.org</a>), Twitter,
+    and the SUBTLEX word lists by Marc Brysbaert et al., which are freely available.
+  </p>
+
+  <h2 class="mn-section-title">Old meanings</h2>
+  <p>
+    The list of everyday words with older meanings, and the judgement of which uses in a book are in an
+    old meaning, were made with a language model (Anthropic&rsquo;s Claude), reading one sentence at a
+    time. At most five uses of a word are checked in each book.
+  </p>
+
+  <h2 class="mn-section-title">Books</h2>
+  <p>
+    Every book is believed to be in the public domain in the United States; the status may differ
+    elsewhere. Five come from <a href="https://standardebooks.org/">Standard Ebooks</a>, whose editions
+    are released under CC0. The rest are public-domain transcriptions made by volunteers.
+  </p>
+</section>
+{% endblock %}

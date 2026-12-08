@@ -1,0 +1,20 @@
+{% extends "base_grid.html" %}
+{% load static %}
+
+{% block scripts %}
+<meta name="description" content="The rare words, old meanings and unusual phrases in classic books, with the sentence each is used in.">
+{% block rw_head %}{% endblock %}
+{% endblock %}
+
+{% block content %}
+<div class="article-page-content mn rw sheet-nudge-x-1 sheet-widen-3">
+  <div class="mn-stack">
+    {% block rw_body %}{% endblock %}
+    <footer class="rw-footer">
+      Definitions from <a href="https://en.wiktionary.org/">Wiktionary</a> (CC BY-SA 4.0), shortened.
+      &ldquo;Known by&rdquo; scores adapted from Brysbaert et&nbsp;al. (CC BY-NC-SA 4.0).
+      <a href="{% url 'wordbrowser:credits' %}">Credits and licences</a>
+    </footer>
+  </div>
+</div>
+{% endblock %}
