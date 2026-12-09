@@ -1,52 +1,67 @@
 /* Sheet geometry + type scale
  *
- * Two related units (say “unit” vs “column” — never just “cell” alone):
- *   --unit  26px  = one visual background line step (what people mean by “cell”
- *                   when counting gridlines on the cream sheet)
- *   --cell  52px  = one CSS grid track (= 2 units). .gridbox is 12 columns.
+ * Everything sits on a graph-paper grid of 26px squares (--unit, or --u):
+ *   - the sheet is a whole number of units wide, plus 1px for its closing line;
+ *   - the header is a CSS grid of unit cells: the zigzag's corners fall on
+ *     grid crossings, each moon fills a cell, and the capitals of the
+ *     wordmark and links sit with their baselines on lines;
+ *   - line heights are 26px or a multiple of it;
+ *   - panels, inputs and buttons are whole units tall, and their double rules
+ *     straddle grid lines (outline-offset: -2px);
+ *   - static/js/site.js rounds content-sized panels and the sheet up to whole
+ *     units. Run gridCheck() in the browser console to list anything whose
+ *     edges miss a line.
  *
- * Sheet: 26 units wide (676px). .gridbox is 12 columns (624px), centered →
- * 1 unit gutter on each side outside the CSS grid.
- *
- * Default main content span: grid-column 2/12 (10 columns). Prefer sheet-*
- * utilities below for half-column nudges/widens instead of ad-hoc px calcs.
+ * --cell (52px, two units) is kept for older rules that count in pairs.
  */
 
 :root {
-  --main-background: #f2e1c4;
+  --main-background: #f2e1c4;   /* the paper; panels are paper too */
   --moonlight: #211626;
-  --green: #4C8B68;
-  --grey: #b0b0b0;
+  --moon: var(--moonlight);
+  --green: #4C8B68;             /* drawings: the zigzag, the current-section bar */
+  --ink: #1d1720;
+  --muted: #6b5e4e;             /* 4.9:1 on the paper (was #b0b0b0, 1.7:1) */
+  --accent-text: #2f6b4a;       /* green for text: 4.9:1 */
+  --grey: var(--muted);
+  --control-bg: #f7ebda;
+  --rule: rgba(110, 94, 78, .35);
+  --grid-line: rgba(110, 94, 78, .38);
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --unit: 26px;
-  --half: var(--unit); /* alias: half a CSS column = one visual unit */
+  --u: var(--unit);
+  --half: var(--unit); /* alias kept for older rules */
   --cell: calc(2 * var(--unit));
-  --sheet-width: calc(26 * var(--unit));
   --title-size: 35px;
   --title-lh: var(--cell);
   --body-size: 16px;
   --body-lh: var(--unit);
   --meta-size: 14px;
-  --border-double: 3px double black;
+  --border-double: 3px double var(--ink);
 }
 
-
-/**********************************************************/
-
-
-/* bg-color is used as a class on anything we want to apply bg-color to. this makes it easy to swap bg-color everywhere
-when dark mode is enable */
-
-.bg-color {
-  background-color: var(--main-background);
+/* White paper, from the round toggle in the header (static/js/site.js keeps
+   the choice). Everything drawn in var(--main-background) follows. */
+html[data-paper="white"] {
+  --main-background: #fbfbfb;
+  --control-bg: #ffffff;
+  --moon: #f2e1c4;
 }
+
 /**********************************************************/
-
-
 /* general global styling */
 
+html {
+  background: var(--main-background);
+}
+
 body {
-  color: black;
-  font-size: 1.3rem;
+  margin: 0;
+  color: var(--ink);
+  background: var(--main-background);
+  font-family: var(--sans);
+  font-size: var(--body-size);
 }
 
 fieldset {
@@ -54,134 +69,294 @@ fieldset {
   padding: 0px;
 }
 
-.grid-fit-text {
-  font-family: 'Roboto', sans-serif;
-  line-height: 0.78;
-  color: black;
-  text-transform: uppercase;
-  font-size: var(--title-size);
-  text-align: right;
-}
-
 h1 {
   font-size: 3rem;
 }
 
-a:link {
-  color: black;
-}
-
+a:link,
 a:visited {
-  color: black;
+  color: var(--ink);
 }
 
 a:hover {
-  color: #67397D;
+  color: var(--accent-text);
 }
 
-.title-page-content-list a {
-  text-decoration: none;
+:focus-visible {
+  outline: 3px solid var(--accent-text);
+  outline-offset: 2px;
 }
+
+/* Text set in a box exactly as tall as its capitals: the box's bottom is the
+   baseline, so it can be put on a grid line. Browsers without text-box set
+   the capitals a few pixels higher; nothing else moves. */
+.nw-cap {
+  text-box: trim-both cap alphabetic;
+  line-height: 1;
+}
+
 /**********************************************************/
+/* the sheet: whole units, grid drawn from its top-left corner */
 
-
-/* the grid that the whole site fits into */
 .container {
   display: grid;
   justify-items: center;
 }
 
-.background-no-grid {
-  margin-top: 80px;
-  display: grid;
-  justify-items: center;
-  width: var(--sheet-width);
-  height: 988px;
-}
-
-
 .background-grid {
-  margin-top: 80px;
-  display: grid;
-  justify-items: center;
-  width: var(--sheet-width);
-  height: 858px;
-  /* background visual gridlines — one line every --unit */
-  --w: 1px; /* Thickness of the line */
-  --vn: 26;   /* vertical lines (= sheet units) */
-  --hn: 33;   /* horizontal lines */
-  --line-color: rgba(128, 128, 128, 0.6);
-  position: relative;
-  isolation: isolate;
-
-  /* Vertical lines */
-  background: linear-gradient(90deg, #0000 calc(100% - var(--w)),  var(--line-color) 0);
-  background-size: calc((100% - var(--vn) * var(--w)) / (var(--vn)) + var(--w)) 100%;
+  width: calc(30 * var(--u) + 1px);   /* for browsers without round() */
+  /* 30 units, or as many whole units as fit; +1px for the closing line */
+  width: calc(min(30 * var(--u), round(down, 100vw - 2 * var(--u), var(--u))) + 1px);
+  min-height: calc(round(down, 100vh - 2 * var(--u), var(--u)) + 1px);
+  margin: var(--u) 0;
+  box-sizing: border-box;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: var(--u) var(--u);
 }
 
-/* Horizontal lines behind in-flow content (panels, text) but above vertical bg.
-   12px offset is intentional (≈ half-unit) so painted lines sit between tracks. */
-.background-grid::before {
-  content: '';
-  background: linear-gradient(0deg, #0000 calc(100% - var(--w)), var(--line-color) 0);
-  background-size: 100% calc((100% - var(--hn) * var(--w)) / (var(--hn)) + var(--w));
-  position: absolute;
-  z-index: -1;
-  top: 12px;
-  left: 12px;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.background-grid-medium {
-  height: 1248px;
-  --hn: 48;
-}
-.background-grid-long {
-  height: 4160px;
-  --hn: 160;
-}
-
+/* content runs from the first line to the last-but-one */
 .gridbox {
-  margin-top: 12px;
-  display: grid;
-  grid-template-rows: repeat(4, var(--cell)) min-content;
-  grid-auto-rows: min-content;
-  grid-template-columns: repeat(12, var(--cell));
-  justify-items: center;
-  grid-column-gap: 0px;
-  grid-row-gap: 0px;
-  height: 100%;
-  max-height: 1000px;
-  aspect-ratio: 1 / 2;
+  padding: 0 calc(var(--u) + 1px) var(--u) var(--u);
 }
 
-/* Sheet placement helpers (.sheet-nudge-x-*, .sheet-widen-*) live below
-   .article-page-content so their width/margin win over width: 100%. */
-/**********************************************************/
+@media (max-width: 700px) {
+  .background-grid {
+    width: calc(100vw - 2 * var(--u));
+    width: calc(round(down, 100vw - var(--u), var(--u)) + 1px);
+    margin-top: calc(var(--u) / 2);   /* phones: half-unit margins */
+  }
+}
 
-.site-links a{
+/**********************************************************/
+/* header: a grid of unit cells */
+
+.nw-head {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--u));
+  grid-auto-rows: var(--u);
+  padding-top: var(--u);
+  margin-bottom: var(--u);   /* content starts on the fifth line */
+}
+
+.nw-toggle {
+  grid-column: 1;
+  grid-row: 1;
+  width: var(--u);
+  height: var(--u);
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: #fff;
+  padding: 0;
+  cursor: pointer;
+}
+html[data-paper="white"] .nw-toggle {
+  background: #f2e1c4;
+}
+
+.nw-wordmark {
+  grid-column: 2 / span 10;
+  grid-row: 1;
+  align-self: end;
+  margin-left: 9px;
+  font-size: 36px;            /* capitals about one unit tall */
+  white-space: nowrap;
+}
+.nw-wordmark:link,
+.nw-wordmark:visited {
   text-decoration: none;
 }
-.site-links{
-  position: relative;
-  left: var(--unit);
-  grid-column: 8/13;
-  max-height: 100px;
-  width: 260px;
-}
 
-.site-links1{
+.nw-menu {
+  grid-column: 12 / -1;
   grid-row: 1;
+  align-self: end;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: var(--u);
+}
+.nw-menu nav {
+  display: flex;
+  gap: var(--u);
+}
+.nw-menu a {
+  position: relative;
+  font-size: 18px;            /* capitals about half a unit, baseline on the line */
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.nw-menu a[aria-current]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  height: 3px;
+  background: var(--green);
+}
+.nw-menu .nw-login:link,
+.nw-menu .nw-login:visited {
+  color: var(--muted);
 }
 
-.site-links2{
-  grid-row: 2;
-}
-
-.site-links3{
+.nw-zig {
+  grid-column: 1 / span 8;
   grid-row: 3;
+  overflow: hidden;
+  color: var(--green);
 }
+.nw-zig:link,
+.nw-zig:visited {
+  color: var(--green);   /* it's a link home; keep it green */
+}
+.nw-moons {
+  grid-column: -9 / -1;
+  grid-row: 3;
+  color: var(--moon);
+}
+.nw-zig svg,
+.nw-moons svg {
+  display: block;
+  height: var(--u);
+  overflow: visible;
+}
+
+@media (max-width: 880px) {
+  .nw-wordmark {
+    grid-column: 2 / span 7;
+  }
+  .nw-menu {
+    display: contents;
+  }
+  /* two columns of links, the second starting on a grid line; each row's
+     baseline on a line */
+  .nw-menu nav {
+    grid-column: 1 / -1;
+    grid-row: 3 / span 2;
+    display: grid;
+    grid-template-columns: calc(6 * var(--u)) 1fr;
+    grid-auto-rows: var(--u);
+    gap: 0;
+  }
+  .nw-menu nav a {
+    align-self: end;
+    justify-self: start;
+    font-size: 16px;
+  }
+  .nw-menu .nw-login {
+    grid-column: -5 / -1;
+    grid-row: 1;
+    align-self: end;
+    justify-self: end;
+    font-size: 16px;
+  }
+  .nw-zig {
+    grid-column: 1 / -9;
+    grid-row: 6;
+  }
+  .nw-moons {
+    grid-row: 6;
+  }
+}
+
+/**********************************************************/
+/* panels: whole-unit boxes whose double rule straddles grid lines */
+
+.nw-panel {
+  padding: var(--u);
+  background: var(--main-background);
+  outline: var(--border-double);
+  outline-offset: -2px;
+  box-sizing: border-box;
+}
+
+.nw-kicker {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: var(--u);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.nw-meta {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.nw-empty {
+  margin: 0;
+  line-height: var(--u);
+}
+
+/* home: the latest writing and albums, two units a row */
+.nw-latest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nw-latest li {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  box-sizing: border-box;
+  padding: 12px 0 13px;                       /* + 1px rule + 26 = 2 units */
+  border-top: 1px solid var(--rule);
+  line-height: var(--u);
+}
+.nw-latest a {
+  font-size: 21px;
+  line-height: var(--u);
+  text-decoration: none;
+}
+.nw-latest a:hover {
+  text-decoration: underline;
+}
+.nw-latest .nw-meta {
+  margin-left: auto;
+  line-height: var(--u);
+  white-space: nowrap;
+}
+.nw-more {
+  display: block;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 15px;
+  line-height: var(--u);
+}
+@media (max-width: 700px) {
+  .nw-latest li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .nw-latest .nw-meta {
+    margin-left: 0;
+  }
+}
+
+/* not found / server error */
+.nw-error h1 {
+  margin: 0;
+  font: 400 var(--title-size)/var(--title-lh) var(--sans);
+}
+.nw-error p {
+  margin: 0 0 var(--u);
+  font: 17px/26px var(--serif);
+}
+.nw-error ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 17px;
+  line-height: var(--u);
+}
+
 
 /**********************************************************/
 /* movienights panel theme — opaque surfaces over the grid */
@@ -190,7 +365,7 @@ a:hover {
   --mn-control-bg: #f7ebda; /* cream control fill — softer than white on panels */
   --mn-ink: #000;
   --mn-muted: var(--grey);
-  --mn-accent: var(--green);
+  --mn-accent: var(--accent-text);
   --mn-border: var(--border-double);
   --mn-pad: 13px;
   --mn-gap: var(--half);
@@ -198,7 +373,7 @@ a:hover {
   --mn-meta: var(--meta-size);
   --mn-lh: var(--body-lh);
   color: var(--mn-ink);
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   text-align: left;
 }
 
@@ -976,216 +1151,25 @@ button.mn-link-btn:hover {
 }
 
 /**********************************************************/
-
-
-/* components that fit into header */
-
-.css-toggle {
-  grid-row: 1;
-  grid-column: 1;
-  height: 75%;
-  width: 75%;
-}
-
-.css-toggle-button {
-  position: relative;
-  top: -7px;
-  border-radius: 50%;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  border-width: 2px;
-  background: white;
-  border-color: black;
-}
-
-.header-title {
-  grid-row: 1;
-  grid-column: 2/6;
-  width: 100%;
-  height: 100%;
-  font-family: 'Roboto', sans-serif;
-  line-height: 0.78;
-  color: black;
-  font-size: var(--title-size);
-  text-align: left;
-}
-.header-title a {
-  text-decoration: none;
-}
-
-
-
-/* shitty NW diagonal lines header art */
-.header-banner {
-  margin-left: var(--cell); /* nudge 1 CSS column (= 2 visual units) */
-  grid-row: 2/4;
-  grid-column: 1/7;
-  width: 100%;
-  height: 100%;
-}
-
-.header-segments{
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  height: 100%;
-  width: 100%;
-}
-
-div.diagonal-container {
-      height: calc(3 * var(--unit));
-}
-
-.to-right {
-  background: linear-gradient(120deg, transparent calc(50% - 2px), var(--green) 50%, transparent calc(50% +  3px) );
-}
-.to-left {
-  background: linear-gradient(60deg, transparent calc(50% - 2px), var(--green) 50%, transparent calc(50% + 3px) );
-}
-
-/**********************************************************/
-
-/* moon stuff */
-.moonbox {
-  position: relative;
-  top: 1px;
-  left: var(--unit);
-  height: 48%;
-  width: 48%;
-  justify-self: start;
-  overflow: hidden;
-}
-
-.moon1 {
-  grid-row: 4;
-  grid-column: 3;
-}
-
-.moon2 {
-  grid-row: 4;
-  grid-column: 4;
-}
-
-.moon3 {
-  grid-row: 4;
-  grid-column: 5;
-}
-
-.moon4 {
-  grid-row: 4;
-  grid-column: 6;
-}
-
-.moon5 {
-  grid-row: 4;
-  grid-column: 7;
-}
-
-.moon6 {
-  grid-row: 4;
-  grid-column: 8;
-}
-
-.moon7 {
-  grid-row: 4;
-  grid-column: 9;
-}
-
-.moon8 {
-  grid-row: 4;
-  grid-column: 10;
-}
-
-.moon {
-  height: 100%;
-  width: 100%;
-}
-
-.moonlight {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background-color: var(--moonlight);
-  border-radius: 50%;
-}
-
-.moonshadow {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-.waxing-crescent {
-  border-radius: 50%;
-  right: 25%;
-}
-.waning-crescent {
-  border-radius: 50%;
-  left: 25%;
-}
-.third-quarter {
-  border-radius: 0%;
-  left: 50%;
-}
-.first-quarter {
-  border-radius: 0%;
-  right: 50%;
-}
-.waning-gibbous {
-  width: 70%;
-  left: 15%;
-}
-.waxing-gibbous {
-  width: 70%;
-  right: 15%;
-}
-
-/**********************************************************/
 /* actual site content stuff */
-.title-page-content,
 .article-page-content,
 .photoalbum-page-content {
-  grid-row: 6;
-  display: grid;
-  grid-column: 2/12;
-  width: 100%;
-  text-align: center;
-}
-
-.article-page-content,
-.photoalbum-page-content {
+  text-align: left;
   overflow-wrap: break-word;
 }
 
-/* Sheet placement helpers — offsets/widens in visual units (26px), not CSS
-   columns. Combine with the default 2/12 content span. Reset on mobile. */
-.sheet-nudge-x-1 { margin-left: var(--unit); }
-.sheet-nudge-x-2 { margin-left: calc(2 * var(--unit)); }
-.sheet-widen-3 { width: calc(100% + 3 * var(--unit)); }
-
-.title-page-content-item {
-  max-width: 600px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.title-page-content-list {
-  position: relative;
-  font-family: 'Roboto', sans-serif;
-  line-height: 2.165;
-  color: black;
-  font-size: 24px;
-  text-align: center;
-  top: 17px;
-}
-
-.article-list {
-  text-align: left;
+.article-list,
+.photoalbum-list {
+  display: grid;
+  gap: var(--u);
 }
 
 .pagination,
 .comments-pagination,
 .photoalbum-images-pagination {
-  position: relative;
-  top: 4px;
+  margin-top: var(--u);
+  font-size: 15px;
+  line-height: var(--u);
 }
 
 .photoalbum-thumbnail-image {
@@ -1194,7 +1178,6 @@ div.diagonal-container {
   height: auto;
   object-fit: cover;
   object-position: center;
-  z-index: 2;
 }
 
 .photoalbum-thumbnail-image img {
@@ -1202,105 +1185,85 @@ div.diagonal-container {
   height: auto;
 }
 
-.photoalbum-images-pagination {
-  grid-column: 1/5;
-  text-align: center;
-}
-
-.comments-pagination {
-  top: 1px;
-  text-align: center;
+.create-content-button p {
+  margin: var(--u) 0 0;
+  line-height: var(--u);
 }
 
 /**********************************************************/
-/* infobox stuff, starting with elements that are common across infobox types */
+/* infoboxes: the cards on the writing and pics lists. Title and date on the
+   first line, then whatever the kind of card holds, every line 26px. */
 .infobox {
-  position: relative;
   display: grid;
-  grid-template-columns: repeat(10, var(--cell)) var(--half);
+  grid-template-columns: 1fr auto;
+  column-gap: 13px;
+  margin: 0;
+  padding: 13px var(--u);
+  line-height: var(--u);
   background: var(--main-background);
   outline: var(--border-double);
-  margin-bottom: var(--half);
-}
-
-.infobox-date {
-  position: relative;
-  top: 2px;
-  right: 3px;
-  grid-row: 1;
-  grid-column: 10/12;
-  text-align: right;
-  font-size: 12px;
+  outline-offset: -2px;
+  box-sizing: border-box;
 }
 
 .infobox-title {
-  position: relative;
-  top: 2px;
-  left: 3px;
-  white-space: nowrap;
-  max-width: 465px;
-  overflow: hidden;
+  grid-column: 1;
   grid-row: 1;
-  grid-column: 1/10;
-  text-align: left;
-  font-size: 20px;
+  min-width: 0;
+  font-size: 21px;
+}
+.infobox-title a {
+  text-decoration: none;
+}
+.infobox-title a:hover {
+  text-decoration: underline;
+}
+
+.infobox-date {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 14px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .infobox-admin-controls {
-  position: relative;
-  right: 2px;
-  grid-row: 3;
-  grid-column: 7/12;
-  text-align: right;
-  height: 20px;
-}
-
-.create-content-button {
-  position: relative;
-  top: 11px;
+  grid-column: 1 / -1;
+  font-size: 14px;
 }
 
 /* article infobox stuff */
-.article-infobox {
-  grid-template-rows: 26px 78px 26px;
-}
-
 .article-infobox-description {
-  position: relative;
-  top: 6px;
-  left: 3px;
+  grid-column: 1 / -1;
   grid-row: 2;
-  grid-column: 1/12;
-  text-align: left;
-  font-size: 16px;
-  line-height: 26px;
-  overflow: hidden;
+  font: 17px/26px var(--serif);
 }
 
 .article-infobox-viewcount {
-  position: relative;
-  height: 19px;
-  top: 9px;
-  left: 3px;
+  grid-column: 1 / -1;
   grid-row: 3;
-  grid-column: 1/3;
-  text-align: left;
-  font-size: 12px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
-/* photoalbum infobox stuff */
+/* photoalbum infobox stuff: a five-unit thumbnail beside the description */
 .photoalbum-infobox {
-  grid-template-rows: 26px 104px 26px;
+  grid-template-columns: calc(5 * var(--u)) 1fr auto;
+}
+.photoalbum-infobox .infobox-title {
+  grid-column: 1 / 3;
+}
+.photoalbum-infobox .infobox-date {
+  grid-column: 3;
 }
 
 .photoalbum-infobox-thumbnail {
   grid-column: 1;
   grid-row: 2;
-  width: 124px;
-  height: 124px;
-  margin-left: 2px;
-  margin-right: 0px;
-  border: 2px solid black;
+  width: calc(5 * var(--u));
+  height: calc(5 * var(--u));
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
   overflow: hidden;
   display: flex;
   justify-content: center;
@@ -1309,145 +1272,152 @@ div.diagonal-container {
 }
 
 .photoalbum-infobox-description {
-  text-align: left;
-  position: relative;
-  right: 22px;
-  width: 370px;
-  top: 6px;
+  grid-column: 2 / -1;
   grid-row: 2;
-  grid-column: 4/12;
-  font-size: var(--body-size);
-  line-height: var(--body-lh);
-  overflow: hidden;
-}
-
-.submit-comment-container {
-  margin-bottom: 21px;
-}
-
-.submit-comment-field {
-  position: relative;
-  top: 14px;
-}
-
-.submit-a-comment-label {
-  position: relative;
-}
-
-.comment-text-input {
-  position: relative;
-  z-index: 2;
-  right: 3px;
-  width: 517px;
-  height: 75px;
-  resize: none;
-  padding: 0px;
-  margin: 0px;
-}
-.comment-text-input:focus{
-  outline: none;
-}
-
-
-.comment-container {
-  position: relative;
-  z-index: 2;
-  right: 3px;
-  width: 517px;
-  resize: none;
-  padding: 0px;
-  margin: 0px;
-  line-height: 26px;
-  font-size: 18px;
-  margin-bottom: 30px;
-}
-
-.comment-text {
-  line-height: 26px;
-  font-size: 18px;
-}
-
-.bottom-page-comments-title {
-  margin-top: 39px;
-  line-height: var(--title-lh);
-  font-size: var(--title-size);
-  margin-bottom: 0px;
-}
-
-.bottom-page-comments {
-  grid-row: 7;
-  grid-column: 1/13;
-  width: 100%;
-  text-align: left;
-}
-
-.submit-comment-button {
-  position: relative;
-  bottom: 12px;
-}
-
-.comment-vote-button {
-  position: relative;
-  bottom: 4px;
+  font: 17px/26px var(--serif);
 }
 
 /**********************************************************/
-/* content page elements */
-/* these are all children of grid-box that come after the header stuff */
+/* comments */
+.bottom-page-comments {
+  margin: calc(2 * var(--u)) 0 0;
+  max-width: calc(26 * var(--u));
+  text-align: left;
+}
+
+.bottom-page-comments-title {
+  margin: 0;
+  font: 400 24px/var(--cell) var(--sans);
+}
+
+.submit-comment-container {
+  margin: 0;
+  padding: var(--u);
+  background: var(--main-background);
+  outline: var(--border-double);
+  outline-offset: -2px;
+  box-sizing: border-box;
+}
+
+.submit-comment-container form,
+.submit-comment-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.submit-comment-field label {
+  display: block;
+  float: none;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: var(--u);
+}
+
+.comment-text-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(4 * var(--u));
+  margin: 0;
+  padding: 6px 10px;
+  font: 16px/26px var(--sans);
+  border: 2px solid var(--ink);
+  background: var(--control-bg);
+  resize: vertical;
+}
+
+.submit-comment-button {
+  display: block;
+  width: calc(6 * var(--u));
+  height: calc(2 * var(--u));
+  margin-top: var(--u);
+  padding: 0;
+  font: 600 15px var(--sans);
+  color: var(--main-background);
+  background: var(--ink);
+  border: 0;
+  cursor: pointer;
+}
+
+.comment-container {
+  margin: var(--u) 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  line-height: var(--u);
+}
+
+.comment-date {
+  font-size: 14px;
+  color: var(--muted);
+}
+.comment-date a:link,
+.comment-date a:visited {
+  color: var(--muted);
+}
+
+.comment-text {
+  font: 17px/26px var(--serif);
+  overflow-wrap: break-word;
+}
+
+/**********************************************************/
+/* content page elements: the title block over an article or album */
 .content-info,
 .image-content-info {
-  grid-row: 5;
-  grid-column: 1/13;
-  width: 100%;
   text-align: left;
-  word-wrap: break-word;
-  display: flex;
-  flex-direction: column;
+  overflow-wrap: break-word;
 }
 
 .content-info {
-  margin-bottom: 55px;
+  margin: 0 0 var(--u);
 }
 
 .content-page-title {
-  position: relative;
-  top: -12px;
   margin: 0;
-  line-height: var(--title-lh);
-  font-size: var(--title-size);
-  text-align: center;
+  font: 400 var(--title-size)/var(--title-lh) var(--sans);
+  text-align: left;
 }
 
 .author-and-date-line {
-  position: relative;
-  display: flex;
-  top: 5px;
-  justify-content: space-between;
-}
-
-.content-page-author {
   margin: 0;
-  text-align: left;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: var(--u);
 }
 
-.content-page-date {
+.author-and-date-line p {
+  display: inline;
   margin: 0;
-  text-align: right;
 }
 
-/* article-specific content page elements */
+.content-page-author::after {
+  content: " · ";
+}
+
+/* article-specific content page elements: reading text on a panel, one line
+   per grid row */
 .article-content {
-  grid-row: 6;
-  grid-column: 1/13;
-  width: 100%;
-  margin: 0 auto;
+  max-width: calc(26 * var(--u));
+  padding: var(--u) calc(2 * var(--u));
+  font: 17px/26px var(--serif);
   text-align: left;
+  background: var(--main-background);
+  outline: var(--border-double);
+  outline-offset: -2px;
+  box-sizing: border-box;
 }
+@media (max-width: 700px) {
+  .article-content {
+    padding: var(--u);
+  }
+}
+
 
 /* photoalbum-specific content page elements */
 .photoalbum-display-grid {
-  grid-row: 6;
-  grid-column: 1/13;
   width: 100%;
   text-align: left;
   display: grid;
@@ -1501,7 +1471,6 @@ div.diagonal-container {
 /* edit article */
 .content-form,
 .content-form2 {
-  grid-column: 1/13;
   width: 100%;
   text-align: center;
   word-wrap: break-word;
@@ -1509,20 +1478,11 @@ div.diagonal-container {
   flex-direction: column;
 }
 
-.content-form {
-  grid-row: 5;
-}
-
-.content-form2 {
-  grid-row: 6;
-}
-
 .submit-images-title {
   margin: 0;
 }
 
 .extra-content-so-I-can-scroll-more{
-  grid-row: 7;
   width:1px;
   height:100px;
 }
@@ -1532,8 +1492,6 @@ div.diagonal-container {
 /* image page */
 
 .image-page-container{
-  grid-row: 6;
-  grid-column: 1/13;
   width: 100%;
   text-align: center;
 }
@@ -1550,7 +1508,7 @@ div.diagonal-container {
 .image-position {
   margin: 0;
   text-align: center;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 16px;
   line-height: 26px;
   color: black;
@@ -1574,7 +1532,7 @@ div.diagonal-container {
   justify-content: center;
   width: 52px;
   height: 104px;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 78px;
   line-height: 1;
   color: var(--green);
@@ -1606,7 +1564,7 @@ div.diagonal-container {
 
 .image-description {
   margin: 13px 0 0 0;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 16px;
   line-height: 26px;
   text-align: center;
@@ -1636,7 +1594,7 @@ div.diagonal-container {
   width: 130px;
   max-width: 130px;
   margin: 0;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 12px;
   line-height: 26px;
   white-space: nowrap;
@@ -1699,7 +1657,7 @@ div.diagonal-container {
 
 .edit-album-view-link {
   margin: 0 0 26px 0;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 18px;
   line-height: 26px;
   text-align: left;
@@ -1755,7 +1713,7 @@ div.diagonal-container {
   background: white;
   color: black;
   cursor: pointer;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
 }
 
 .photo-lightbox-close:hover {
@@ -1792,7 +1750,7 @@ div.diagonal-container {
 .photo-lightbox-position,
 .photo-lightbox-description {
   margin: 13px 0 0 0;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 16px;
   line-height: 26px;
   color: black;
@@ -1801,7 +1759,7 @@ div.diagonal-container {
 .photo-lightbox-comments {
   display: inline-block;
   margin-top: 13px;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   font-size: 16px;
   line-height: 26px;
 }
@@ -1873,33 +1831,6 @@ div.article-center {
   text-align: center;
 }
 /**********************************************************/
-
-
-/* darkmode toggle classes. there is a js script that toggles these, alongside other classes to override colors
-it's important that they are defined at the end of the css file so that they can override properly */
-
-.dark-mode-moonlight {
-  background-color: var(--main-background);
-}
-
-.dark-mode-toggle-button {
-  background: var(--main-background);
-  border-color: white;
-}
-
-.dark-mode-bg {
-  background-color: #fbfbfb;
-  color: black;
-}
-
-.dark-mode-bg .photoalbum-infobox-thumbnail,
-.dark-mode-bg .photoalbum-image-container,
-.dark-mode-bg .edit-image-preview,
-.dark-mode-bg .infobox,
-.dark-mode-bg .mn-panel {
-  background-color: #fbfbfb;
-}
-
 /**********************************************************/
 /* ambiguity vote stuff */
 .comment-vote {
@@ -2002,76 +1933,96 @@ it's important that they are defined at the end of the css file so that they can
 }
 
 /**********************************************************/
-/* login / signup / email-confirmation pages (allauth), themed to the sheet */
+/* login / signup / email-confirmation pages (allauth): 13 units wide,
+   centred on a grid line, every row a whole number of units */
 .auth-content {
-  grid-row: 5;
-  grid-column: 2/12;
-  width: 100%;
+  width: min(calc(13 * var(--u)), 100%);
+  margin: 0 0 0 max(0px, round(down, (100% - 13 * var(--u)) / 2, var(--u)));
   text-align: left;
-  font-family: 'Roboto', sans-serif;
-  color: black;
 }
 .auth-title {
-  line-height: var(--title-lh);
-  font-size: var(--title-size);
-  margin: 0 0 26px 0;
+  margin: 0 0 var(--u);
+  font: 400 30px/var(--cell) var(--sans);
 }
 .auth-text {
-  line-height: 26px;
-  font-size: 18px;
+  margin: 0 0 var(--u);
+  font-size: 17px;
+  line-height: var(--u);
 }
-.auth-form p {
-  margin: 0 0 26px 0;
+.auth-form p,
+.auth-field {
+  margin: 0 0 var(--u);
 }
 .auth-form label {
   display: block;
   float: none;
   clear: none;
+  margin: 0;
   text-align: left;
-  line-height: 26px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: var(--u);
 }
-.auth-form input {
-  height: 26px;
-  width: 100%;
-  max-width: 312px;
+.auth-form input[type=email],
+.auth-form input[type=password],
+.auth-form input[type=text] {
+  display: block;
   box-sizing: border-box;
-  border: 2px solid black;
-  background: white;
-  padding: 0 4px;
+  width: 100%;
+  height: calc(2 * var(--u));
+  margin: 0;
+  padding: 0 12px;
+  font: 16px var(--sans);      /* 16px: iPhones don't zoom in on focus */
+  border: 2px solid var(--ink);
+  background: var(--control-bg);
+}
+.auth-form input[type=checkbox] {
+  margin: 0 8px 0 0;
 }
 .auth-button {
-  height: 52px;
-  padding: 0 26px;
-  font-size: 20px;
-  border: 2px solid black;
-  background: white;
+  display: block;
+  width: 100%;
+  height: calc(2 * var(--u));
+  margin: 0;
+  font: 600 16px var(--sans);
+  color: var(--main-background);
+  background: var(--ink);
+  border: 0;
   cursor: pointer;
 }
 .auth-button:hover {
-  color: #67397D;
+  background: var(--accent-text);
 }
 .auth-alt {
-  line-height: 26px;
-  font-size: 16px;
-  margin-top: 26px;
+  margin: var(--u) 0 0;
+  font-size: 15px;
+  line-height: var(--u);
 }
 .auth-form .errorlist,
 .auth-form .helptext {
-  font-size: 14px;
-  line-height: 26px;
+  display: block;
   margin: 0;
   padding: 0;
   list-style: none;
+  font-size: 14px;
+  line-height: var(--u);
 }
+.auth-form .errorlist {
+  color: #9b1c1c;
+}
+.auth-form .helptext ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+}
+
 
 /**********************************************************/
 /* admin manage page, themed to the sheet */
 .manage-content {
-  grid-row: 5;
-  grid-column: 1/13;
   width: 100%;
   text-align: left;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--sans);
   color: black;
   overflow-x: auto;
 }
@@ -2099,95 +2050,10 @@ it's important that they are defined at the end of the css file so that they can
 }
 
 /**********************************************************/
-/* mobile-friendly grid view
-   keeps --cell / --unit and reflows the header + content
-   onto a narrower 6-column sheet so everything still lands on grid lines */
+/* phones. The sheet and header have their own rules above; these are the
+   pieces with fixed widths that need to give way. */
 @media (max-width: 700px) {
-
-  /* sheet is exactly 6 cells wide (6 x 52 = 312px) with no outer gutter, so it
-     never overflows even the narrowest phones and its vertical lines coincide
-     with cell edges */
-  .background-grid,
-  .background-no-grid {
-    margin-top: var(--half);
-    width: 312px;
-  }
-
-  .background-grid {
-    --vn: 12; /* 312 / 26 = 12 vertical lines, one every half-cell */
-    height: 1352px;
-    --hn: 52; /* 1352 / 26 = 52 horizontal lines */
-  }
-  .background-grid-medium {
-    height: 1976px;
-    --hn: 76;
-  }
-  .background-grid-long {
-    height: 6240px;
-    --hn: 240;
-  }
-  .background-no-grid {
-    height: auto;
-  }
-
-  /* 6 columns; the header now needs 7 fixed 52px rows (title, banner x2,
-     three stacked nav links, moons) before content flows */
-  .gridbox {
-    grid-template-columns: repeat(6, var(--cell));
-    grid-template-rows: repeat(7, var(--cell)) min-content;
-    aspect-ratio: auto;
-    max-height: none;
-    height: auto;
-  }
-
-  /* header reflow */
-  .header-title {
-    grid-column: 2/7;
-  }
-  .header-banner {
-    grid-column: 1/7;
-    margin-left: 0;
-  }
-
-  /* writing / pics / adventure stack down the left, full width */
-  .site-links {
-    grid-column: 1/7;
-    width: 100%;
-    left: 0;
-    text-align: left;
-  }
-  .site-links1 { grid-row: 4; }
-  .site-links2 { grid-row: 5; }
-  .site-links3 { grid-row: 6; }
-
-  /* six moon phases across the full width on a single row */
-  .moon1, .moon2, .moon3, .moon4, .moon5, .moon6 {
-    grid-row: 7;
-  }
-  .moon1 { grid-column: 1; }
-  .moon2 { grid-column: 2; }
-  .moon3 { grid-column: 3; }
-  .moon4 { grid-column: 4; }
-  .moon5 { grid-column: 5; }
-  .moon6 { grid-column: 6; }
-  .moon7, .moon8 { display: none; }
-
-  /* content shifts down 3 rows (header grew from 4 to 7 rows) and widens to the
-     full 6 columns; every 1/13 or 2/12 span must be retargeted so it does not
-     spill into implicit columns */
-  .title-page-content,
-  .article-page-content,
-  .photoalbum-page-content { grid-row: 9; grid-column: 1/7; }
-
-  .sheet-nudge-x-1,
-  .sheet-nudge-x-2 {
-    margin-left: 0;
-  }
-  .sheet-widen-3 {
-    width: 100%;
-  }
-
-  /* movienights panels fill the 6-column sheet; tables scroll horizontally */
+  /* movienights panels fill the sheet; tables scroll sideways */
   .mn-panel {
     width: 100%;
     max-width: 100%;
@@ -2203,12 +2069,6 @@ it's important that they are defined at the end of the css file so that they can
     font-size: 28px;
     line-height: 39px;
   }
-  .content-info,
-  .image-content-info,
-  .content-form { grid-row: 8; grid-column: 1/7; }
-  .content-form2 { grid-row: 9; grid-column: 1/7; }
-  .article-content { grid-row: 9; grid-column: 1/7; }
-  .image-page-container { grid-row: 9; grid-column: 1/7; }
   .image-nav-row {
     grid-template-columns: 26px 1fr 26px;
     column-gap: 13px;
@@ -2228,64 +2088,32 @@ it's important that they are defined at the end of the css file so that they can
   .edit-image-row {
     grid-template-columns: 1fr;
   }
-  .bottom-page-comments { grid-row: 10; grid-column: 1/7; }
-  .extra-content-so-I-can-scroll-more { grid-row: 11; }
 
-  /* writing / adventure infoboxes: 5 full cells + a half-cell = 286px, so the
-     double outline still lands on grid lines */
-  .infobox {
-    grid-template-columns: repeat(5, var(--cell)) var(--half);
+  /* pics cards: the thumbnail above the description */
+  .photoalbum-infobox {
+    grid-template-columns: 1fr auto;
   }
-  .infobox-title {
-    grid-column: 1/5;
-    max-width: 200px;
+  .photoalbum-infobox .infobox-title {
+    grid-column: 1;
   }
-  .infobox-date {
-    grid-column: 5/7;
+  .photoalbum-infobox .infobox-date {
+    grid-column: 2;
   }
-  .infobox-admin-controls {
-    grid-column: 3/7;
-  }
-  .article-infobox-description {
-    grid-column: 1/7;
-  }
-
-  /* pics infoboxes: keep thumbnail + description side by side within 6 cols */
   .photoalbum-infobox-description {
-    grid-column: 4/7;
-    width: auto;
-    right: 0;
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 
   /* album gallery: two thumbnails per row (2 x 130 + 26 gap = 286px) */
   .photoalbum-display-grid {
     grid-template-columns: repeat(2, 130px);
   }
-  .photoalbum-images-pagination {
-    grid-column: 1/3;
-  }
 
-  /* comment boxes fill the content width instead of the fixed 517px */
-  .comment-text-input,
-  .comment-container {
-    width: 100%;
-    right: 0;
-    box-sizing: border-box;
-  }
-
-  /* auth + manage pages: shift below the taller mobile header, full width */
-  .auth-content {
-    grid-row: 8;
-    grid-column: 1/7;
-  }
-  .auth-form input {
-    max-width: 100%;
-  }
   .manage-content {
-    grid-row: 8;
-    grid-column: 1/7;
+    overflow-x: auto;
   }
 }
+
 /**********************************************************/
 /* rare words browser — built on the movienights panel theme (.mn) */
 .article-page-content.rw {
@@ -2302,13 +2130,13 @@ it's important that they are defined at the end of the css file so that they can
   margin: 0;
   font-size: var(--mn-meta);
   line-height: var(--mn-lh);
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-footer {
   font-size: 12px;
   line-height: 18px;
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-footer a,
@@ -2325,11 +2153,18 @@ it's important that they are defined at the end of the css file so that they can
   display: none;
 }
 
+/* the three main lists on the first line, the others always on the second */
 .rw-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 13px;
   margin-bottom: 13px;
+}
+.rw-tabs::before {
+  content: "";
+  order: 1;
+  flex-basis: 100%;
+  height: 0;
 }
 
 .rw-tab {
@@ -2345,8 +2180,9 @@ it's important that they are defined at the end of the css file so that they can
 }
 
 .rw-tab--secondary {
+  order: 2;
   font-size: var(--mn-meta);
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-tab.is-active {
@@ -2361,7 +2197,7 @@ it's important that they are defined at the end of the css file so that they can
 
 .rw-tab-count {
   font-size: 12px;
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-about {
@@ -2404,7 +2240,7 @@ it's important that they are defined at the end of the css file so that they can
 .rw-headword,
 .rw-known {
   font-size: var(--mn-meta);
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-tag {
@@ -2412,7 +2248,7 @@ it's important that they are defined at the end of the css file so that they can
   line-height: 18px;
   padding: 0 6px;
   border: 1px solid #6b6257;
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw button.rw-know {
@@ -2428,7 +2264,7 @@ it's important that they are defined at the end of the css file so that they can
 
 .rw-def-note {
   font-size: var(--mn-meta);
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-use {
@@ -2439,8 +2275,8 @@ it's important that they are defined at the end of the css file so that they can
 
 .rw-sentence {
   margin: 0;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: var(--mn-body);
+  font-family: var(--serif);
+  font-size: 17px;
   line-height: var(--mn-lh);
 }
 
@@ -2452,7 +2288,7 @@ it's important that they are defined at the end of the css file so that they can
 
 .rw-context {
   display: none;
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw-use--open .rw-context {
@@ -2461,9 +2297,9 @@ it's important that they are defined at the end of the css file so that they can
 
 .rw-where {
   margin: 2px 0 0 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 18px;
-  color: #6b6257;
+  color: var(--muted);
 }
 
 .rw .rw-where button.mn-link-btn,

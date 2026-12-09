@@ -1,19 +1,24 @@
-{% extends "base_grid.html" %}
+{% extends "base.html" %}
 
 {% block content %}
-<div class="title-page-content">
-{% if recent_publications %}
-<div class="title-page-content-list">
-    {% for publication in recent_publications %}
-    <div class="title-page-content-item">
-        {% if publication.article_text %}
-        <a href="{% url 'articles:article' publication.title %}">{{ publication.title }}</a>
-        {% else %}
-        <a href="{% url 'photoalbums:photoalbum' publication.title %}">{{ publication.title }}</a>
-        {% endif %}
-    </div>
-    {% endfor %}
-</div>
-{% endif %}
-</div>
+<section class="nw-panel">
+    <h1 class="nw-kicker">Latest</h1>
+    {% if recent_publications %}
+    <ul class="nw-latest">
+        {% for publication in recent_publications %}
+        <li>
+            {% if publication.kind == 'Writing' %}
+            <a href="{% url 'articles:article' publication.title %}">{{ publication.title }}</a>
+            {% else %}
+            <a href="{% url 'photoalbums:photoalbum' publication.title %}">{{ publication.title }}</a>
+            {% endif %}
+            <span class="nw-meta">{{ publication.kind }} · {{ publication.pub_date|date:"M j, Y" }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="nw-empty">Nothing here yet.</p>
+    {% endif %}
+    <a class="nw-more" href="{% url 'articles:index' %}">All writing →</a>
+</section>
 {% endblock %}

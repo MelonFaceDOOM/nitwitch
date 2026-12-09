@@ -4,84 +4,50 @@
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Nitwitch</title>
+        <title>{% block title %}Nitwitch{% endblock %}</title>
+        {% block meta %}
+        <meta name="description" content="Writing, pictures, movie nights and rare words.">
+        {% include "includes/og.html" with og_title="Nitwitch" og_description="Writing, pictures, movie nights and rare words." %}
+        {% endblock %}
+        {# Before the stylesheet paints: keep the paper colour chosen on an earlier page. #}
+        <script>try { if (localStorage.getItem('nw-paper') === 'white') document.documentElement.dataset.paper = 'white'; } catch (e) {}</script>
         <link rel="stylesheet" type="text/css" href="{% static 'style.css' %}">
         <link rel="apple-touch-icon" sizes="180x180" href="{% static 'apple-touch-icon.png' %}">
         <link rel="icon" type="image/png" sizes="32x32" href="{% static 'favicon-32x32.png' %}">
         <link rel="icon" type="image/png" sizes="16x16" href="{% static 'favicon-16x16.png' %}">
         <link rel="manifest" href="{% static 'site.webmanifest' %}">
-        <script type="text/javascript" src="{% static 'js/css_toggle.js' %}"></script>
+        <script defer src="{% static 'js/site.js' %}"></script>
         {% block scripts %} {% endblock %}
     </head>
-    <body class="bg-color">
+    <body>
         <div class="container">
-            <div class="background-no-grid">
+            <div class="background-grid">
                 <div class="gridbox">
-                    <div class="css-toggle">
-                        <button type="button" class="css-toggle-button" id="css-toggle-button" onclick="toggleDarkMode()"></button>
-                    </div>
-                    <div class="header-title">
-                        <a href="{% url 'index' %}">
-                            Nitwitch
-                        </a>
-                    </div>
-                    <div class="header-banner">
-                        <a href="{% url 'index' %}">
-                            <div class="header-segments">
-                                  <div class="diagonal-container to-right"></div>
-                                  <div class="diagonal-container to-left"></div>
-                                  <div class="diagonal-container to-right"></div>
-                                  <div class="diagonal-container to-left"></div>
-                                  <div class="diagonal-container to-right"></div>
-                                  <div class="diagonal-container to-left"></div>
-                                  <div class="diagonal-container to-right"></div>
-                            </div>
-                        </a>
-                    </div>
-                    <div class="site-links site-links1 grid-fit-text">
-                        <a href="{% url 'articles:index' %}">writing</a>
-                    </div>
-                    <div class="site-links site-links2 grid-fit-text">
-                        <a href="{% url 'photoalbums:index' %}">pics</a>
-                    </div>
-                    <div class="site-links site-links3 grid-fit-text">
-                        <a href="{% url 'movienights:index' %}">movienights</a>
-                    </div>
-
-                    <div class="moonbox moon1">
-                        <div class="moon moonlight"></div>
-                        <div class="moon moonshadow bg-color first-quarter"></div>
-                    </div>
-                    <div class="moonbox moon2">
-                        <div class="moon moonlight"></div>
-                        <div class="moon moonshadow bg-color waxing-crescent"></div>
-                    </div>
-                    <div class="moonbox moon3">
-                        <div class="moon moonshadow bg-color"></div>
-                    </div>
-                    <div class="moonbox moon4">
-                        <div class="moon moonlight"></div>
-                        <div class="moon moonshadow bg-color waning-crescent"></div>
-                    </div>
-                    <div class="moonbox moon5">
-                        <div class="moon moonlight"></div>
-                        <div class="moon moonshadow bg-color third-quarter"></div>
-                    </div>
-                    <div class="moonbox moon6">
-                        <div class="moon moonlight"></div>
-                        <div class="moon moonshadow bg-color third-quarter"></div>
-                        <div class="moon moonlight bg-color waning-gibbous"></div>
-                    </div>
-                    <div class="moonbox moon7">
-                        <div class="moon moonlight"></div>
-                    </div>
-                    <div class="moonbox moon8">
-                        <div class="moon moonlight"></div>
-                        <div class="moon moonshadow bg-color first-quarter"></div>
-                        <div class="moon moonlight waxing-gibbous"></div>
-                    </div>
+                    <header class="nw-head">
+                        <button type="button" class="nw-toggle" id="paper-toggle" aria-label="White paper" aria-pressed="false"></button>
+                        <a class="nw-wordmark nw-cap" href="{% url 'index' %}">Nitwitch</a>
+                        <div class="nw-menu">
+                            {% with section=request.resolver_match.namespace %}
+                            <nav aria-label="Site">
+                                <a class="nw-cap" href="{% url 'articles:index' %}"{% if section == 'articles' %} aria-current="true"{% endif %}>Writing</a>
+                                <a class="nw-cap" href="{% url 'photoalbums:index' %}"{% if section == 'photoalbums' %} aria-current="true"{% endif %}>Pics</a>
+                                <a class="nw-cap" href="{% url 'movienights:index' %}"{% if section == 'movienights' %} aria-current="true"{% endif %}>Movienights</a>
+                                <a class="nw-cap" href="{% url 'wordbrowser:index' %}"{% if section == 'wordbrowser' %} aria-current="true"{% endif %}>Rare words</a>
+                            </nav>
+                            {% endwith %}
+                            {% if user.is_authenticated %}
+                            <a class="nw-login nw-cap" href="{% url 'account_logout' %}">Log out</a>
+                            {% else %}
+                            <a class="nw-login nw-cap" href="{% url 'account_login' %}">Log in</a>
+                            {% endif %}
+                        </div>
+                        <a class="nw-zig" href="{% url 'index' %}" tabindex="-1" aria-hidden="true">{% include "includes/zigzag.svg" %}</a>
+                        <div class="nw-moons">{% include "includes/moons.svg" %}</div>
+                    </header>
+                    <main>
                     {% block content %} {% endblock %}
-                 </div>
+                    </main>
+                </div>
             </div>
         </div>
     </body>

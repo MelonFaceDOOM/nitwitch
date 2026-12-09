@@ -24,10 +24,6 @@ class IndexView(generic.ListView):
     def get_queryset(self):
         return PhotoAlbum.objects.order_by('-pub_date')
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['background_grid_class'] = 'background-grid background-grid-medium'
-        return context
 
 
 ALBUM_PAGE_SIZE = 20
@@ -110,7 +106,6 @@ def photoalbum(request, title, album_page):
         'photoalbum_meta': photoalbum_meta,
         'images': paginated_images,
         'comments': paginated_comments,
-        'background_grid_class': 'background-grid background-grid-long',
         'lightbox_images_json': json.dumps(lightbox_images),
         'highlight_id': highlight_id,
     })

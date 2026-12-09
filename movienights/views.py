@@ -209,7 +209,6 @@ def guild_index(request):
             f'Discord verification failed ({oauth_error}).' if oauth_error else '',
         ),
         'oauth_warning': oauth_warning,
-        'background_grid_class': 'background-grid background-grid-medium',
     })
 
 
@@ -240,7 +239,6 @@ def guild_hub(request, guild_id):
         'q': q,
         'movies': page_obj,
         'page_obj': page_obj,
-        'background_grid_class': 'background-grid background-grid-medium',
     }
     ctx.update(_flash_context(request, ('suggest', 'remove')))
     return render(request, 'movienights/guild_hub.html', ctx)
@@ -422,7 +420,6 @@ def movie_list(request, guild_id):
         'sort': sort,
         'dir': direction,
         'next_dirs': _next_sort_dirs(view, sort, direction),
-        'background_grid_class': 'background-grid background-grid-medium',
     })
 
 
@@ -472,7 +469,6 @@ def movie_detail(request, guild_id, movie_id):
         'viewer_rating': viewer_rating,
         'viewer_has_rated': viewer_rating is not None,
         'viewer_has_endorsed': viewer_has_endorsed,
-        'background_grid_class': 'background-grid background-grid-medium',
     }
     ctx.update(_flash_context(
         request,
@@ -510,7 +506,6 @@ def movie_edit(request, guild_id, movie_id):
         'movie': movie,
         'viewer': viewer,
         'edit_url': edit_url,
-        'background_grid_class': 'background-grid background-grid-medium',
     }
     ctx.update(_flash_context(
         request,
@@ -544,7 +539,6 @@ def movie_review_edit(request, guild_id, movie_id):
         'viewer': viewer,
         'viewer_review': viewer_review,
         'review_max_len': REVIEW_MAX_LEN,
-        'background_grid_class': 'background-grid background-grid-medium',
     }
     ctx.update(_flash_context(request, ('review',), title=movie.title))
     return render(request, 'movienights/movie_review_edit.html', ctx)

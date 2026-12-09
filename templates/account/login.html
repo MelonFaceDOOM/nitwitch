@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% block title %}Log in — Nitwitch{% endblock %}
 
 {% block content %}
 <div class="auth-content">
     <h2 class="auth-title">Log In</h2>
     <form class="auth-form" method="post" action="{% url 'account_login' %}">
         {% csrf_token %}
-        {{ form.as_p }}
+        {% include "includes/auth_fields.html" %}
         {% if redirect_field_value %}
         <input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">
         {% endif %}

@@ -21,12 +21,11 @@ class IndexView(generic.ListView):
     def get_queryset(self):
         articles = Article.objects.all()
         photoalbums = PhotoAlbum.objects.all()
+        for article in articles:
+            article.kind = 'Writing'
+        for photoalbum in photoalbums:
+            photoalbum.kind = 'Pics'
         combined_list = list(chain(articles, photoalbums))
         combined_list.sort(key=attrgetter('pub_date'), reverse=True)
         recent_publications = combined_list[:10]
         return recent_publications
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['background_grid_class'] = 'background-grid'
-        return context

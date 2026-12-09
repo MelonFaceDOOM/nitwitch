@@ -1,4 +1,6 @@
-{% extends "base_grid.html" %}
+{% extends "base.html" %}
+
+{% block title %}Writing — Nitwitch{% endblock %}
 
 {% block content %}
 <div class="article-page-content">
@@ -10,7 +12,7 @@
                 <a href="{% url 'articles:article' article.title %}#article">{{ article.title }}</a>
             </div>
             <div class="article-infobox-date infobox-date">
-                {{ article.pub_date |date:"M d, Y"}}
+                {{ article.pub_date|date:"M j, Y" }}
             </div>
             <div class="article-infobox-description">
                 {{ article.description }}
@@ -18,15 +20,15 @@
             <div class="article-infobox-viewcount">
                 Views: {{ article.view_count }}
             </div>
+            {% if user.is_staff %}
             <div class="article-infobox-admin-controls infobox-admin-controls">
-                {% if user.is_staff %}
                     <a href="{% url 'articles:edit_article' article.id %}">Edit</a>
                     <form class="admin-inline-form" action="{% url 'articles:delete_article' article.id %}" method="post" onsubmit="return confirm('Delete this article?');">
                         {% csrf_token %}
                         <button type="submit" class="admin-link-button">Delete</button>
                     </form>
-                {% endif %}
             </div>
+            {% endif %}
         </div>
         {% endfor %}
     </div>
@@ -49,7 +51,7 @@
         </span>
     </div>
     {% else %}
-    <p>No articles are available.</p>
+    <p class="nw-empty">No writing yet.</p>
     {% endif %}
     {% if user.is_staff %}
     <div class="create-content-button">

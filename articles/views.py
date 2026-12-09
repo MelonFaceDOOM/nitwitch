@@ -24,10 +24,6 @@ class IndexView(generic.ListView):
     def get_queryset(self):
         return Article.objects.order_by('-pub_date')
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['background_grid_class'] = 'background-grid background-grid-medium'
-        return context
 
 
 def article(request, title):

@@ -220,7 +220,14 @@ STORAGES = {
         # S3 instead: 'BACKEND': 'custom_storages.MediaStorage',
     },
     'staticfiles': {
-        'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        # Outside dev, file names carry a hash of their contents
+        # (style.3f2a1c9b.css), so a deploy reaches every browser at once and
+        # nginx can let browsers keep static files for a year. This needs
+        # `collectstatic` after every deploy: until it runs, pages fail with
+        # "Missing staticfiles manifest entry". Dev and the test runner use
+        # plain names.
+        'BACKEND': ('django.contrib.staticfiles.storage.StaticFilesStorage' if config.DEV
+                    else 'django.contrib.staticfiles.storage.ManifestStaticFilesStorage'),
         # S3 instead: 'BACKEND': 'custom_storages.StaticStorage',
     },
 }

@@ -1,13 +1,18 @@
-{% extends "base_grid.html" %}
+{% extends "base.html" %}
 {% load static %}
 
-{% block scripts %}
+{% block title %}Rare words — Nitwitch{% endblock %}
+{% block meta %}
 <meta name="description" content="The rare words, old meanings and unusual phrases in classic books, with the sentence each is used in.">
+{% include "includes/og.html" with og_title="Rare words" og_description="The rare words, old meanings and unusual phrases in classic books, with the sentence each is used in." %}
+{% endblock %}
+
+{% block scripts %}
 {% block rw_head %}{% endblock %}
 {% endblock %}
 
 {% block content %}
-<div class="article-page-content mn rw sheet-nudge-x-1 sheet-widen-3">
+<div class="article-page-content mn rw">
   <div class="mn-stack">
     {% block rw_body %}{% endblock %}
     <footer class="rw-footer">

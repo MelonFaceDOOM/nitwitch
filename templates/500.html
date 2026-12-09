@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% comment %}
+Rendered with no request and no context processors (Django's server_error
+view), so the header shows "Log in" and marks no section. Keep it free of
+database lookups: the error may be the database itself.
+{% endcomment %}
+
+{% block title %}Something went wrong — Nitwitch{% endblock %}
+
+{% block content %}
+<section class="nw-panel nw-error">
+    <h1>Something went wrong</h1>
+    <p>The page broke on our side. Try again in a minute, or go back to the <a href="{% url 'index' %}">home page</a>.</p>
+</section>
+{% endblock %}

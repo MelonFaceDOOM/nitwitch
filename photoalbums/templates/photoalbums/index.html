@@ -1,4 +1,5 @@
-{% extends "base_grid.html" %}
+{% extends "base.html" %}
+{% block title %}Pics — Nitwitch{% endblock %}
 
 {% block content %}
 <div class="photoalbum-page-content">
@@ -10,7 +11,7 @@
                 <a href="{% url 'photoalbums:photoalbum' photoalbum.title %}#album">{{ photoalbum.title }}</a>
             </div>
             <div class="photoalbum-infobox-date infobox-date">
-                {{ photoalbum.pub_date |date:"M d, Y" }}
+                {{ photoalbum.pub_date|date:"M j, Y" }}
             </div>
             <a class="photoalbum-infobox-thumbnail" href="{% url 'photoalbums:photoalbum' photoalbum.title %}">
                 {% if photoalbum.images.exists %}
@@ -58,7 +59,7 @@
     </span>
 </div>
 {% else %}
-<p>No photo albums are available.</p>
+<p class="nw-empty">No photo albums yet. Check back soon.</p>
 {% endif %}
 
 {% if user.is_staff %}

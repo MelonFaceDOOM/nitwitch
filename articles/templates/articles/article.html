@@ -1,34 +1,39 @@
 {% extends "base.html" %}
 {% load static %}
+{% block title %}{{ article.title }} — Nitwitch{% endblock %}
+{% block meta %}
+<meta name="description" content="{{ article.description|default:article.title }}">
+{% include "includes/og.html" with og_title=article.title og_description=article.description|default:"Writing on Nitwitch" og_type="article" %}
+{% endblock %}
 {% block content %}
 <section class="content-info" id="article">
     <h1 class="content-page-title"> {{ article.title }}</h1>
     <div class="author-and-date-line">
         <p class="content-page-author"> {{ article.author }} </p>
-        <p class="content-page-date"> {{ article.pub_date }} </p>
+        <p class="content-page-date"><time datetime="{{ article.pub_date|date:'Y-m-d' }}">{{ article.pub_date|date:"j F Y" }}</time></p>
     </div>
 </section>
 <section class="article-content">
     {{ article.article_text_formatted |safe }}
 </section>
 <section class="bottom-page-comments" id="comments">
-    <h1 class="bottom-page-comments-title">Peanut Gallery</h1>
+    <h2 class="bottom-page-comments-title">Peanut Gallery</h2>
     <div class="submit-comment-container">
         <form action="{% url 'articles:submit_article_comment' article.id %}" method="POST">
             {% csrf_token %}
             <fieldset class="submit-comment-field">
                 {% if error_message %}<p><strong>{{ error_message }}</strong></p>{% endif %}
-                <label for="article-comment-text">comment:</label><br>
-                <textarea class="comment-text-input" name="article_comment_text" id="article-comment-text"></textarea><br><br>
+                <label for="article-comment-text">Comment</label>
+                <textarea class="comment-text-input" name="article_comment_text" id="article-comment-text"></textarea>
             </fieldset>
-            <input class="submit-comment-button" type="submit" value="Submit">
+            <button class="submit-comment-button" type="submit">Post comment</button>
         </form>
     </div>
     {% if comments %}
     {% for comment in comments %}
     <div class="comment-container" id="comment-{{comment.id}}">
         <div class="comment-date">
-            <a href="{% url 'articles:article' article.title %}?comment-id={{comment.id}}#comment-{{comment.id}}"> {{ comment.date_entered }} </a>
+            <a href="{% url 'articles:article' article.title %}?comment-id={{comment.id}}#comment-{{comment.id}}">{{ comment.date_entered|date:"j M Y" }}</a>
         </div>
         <div id="comment-{{ comment.id }}" class="comment-text">
             {{ comment.comment_text }}

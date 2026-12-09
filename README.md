@@ -307,10 +307,32 @@ The gunicorn user needs read access to the folder and files only. Never put
 
 ### Static files after a deploy
 
-`style.css` and the `static/wordbrowser/*.js` files keep their names between
-deploys, so browsers may use an old copy for a while. After changing them,
-run `collectstatic` as usual; a visitor who sees a broken page fixes it with
-a hard reload.
+Outside dev mode, static files are served under hashed names
+(`style.3f2a1c9b.css`; `ManifestStaticFilesStorage` in `settings.py`). A new
+deploy therefore reaches every browser at once, with no hard reload.
+
+Run `collectstatic` after **every** deploy, even one that changes no CSS or
+JS: until it runs, every page fails with "Missing staticfiles manifest
+entry".
+
+```bash
+venv/bin/python manage.py collectstatic --noinput
+sudo systemctl restart gunicorn
+```
+
+Since a changed file gets a new name, nginx can let browsers keep static
+files for a year. In the site's nginx config:
+
+```nginx
+location /static/ {
+    alias /var/www/static/;
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+}
+```
+
+then `sudo nginx -t && sudo systemctl reload nginx`. Keep whatever `alias`
+line is already there; only `expires` and `add_header` are new.
 
 ## Python 3.12 on the server
 

@@ -1,6 +1,8 @@
 {% extends "wordbrowser/base_rw.html" %}
 {% load static %}
 
+{% block title %}{{ book.title }} — Rare words — Nitwitch{% endblock %}
+
 {% block rw_head %}
 <script defer src="{% static 'wordbrowser/book.js' %}"></script>
 {% endblock %}

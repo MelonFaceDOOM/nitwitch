@@ -13,7 +13,6 @@ from guard.limits import rate_limit
 
 from . import library
 
-GRID = 'background-grid background-grid-medium'
 # The library only changes on deploy, and every API address carries its
 # version (?v=), so responses can be cached hard.
 API_MAX_AGE = 60 * 60 * 24 * 7
@@ -39,7 +38,7 @@ PRESETS = [
 def _unavailable(request, as_json=False):
     if as_json:
         return JsonResponse({'error': 'The rare words library is not available right now.'}, status=503)
-    return render(request, 'wordbrowser/unavailable.html', {'background_grid_class': GRID}, status=503)
+    return render(request, 'wordbrowser/unavailable.html', {}, status=503)
 
 
 def _etag(request, *args, **kwargs):
@@ -64,7 +63,6 @@ def index(request):
         'books': books,
         'total': total,
         'cutoff_percent': round(library.DEFAULT_CUTOFF * 100),
-        'background_grid_class': GRID,
     })
 
 
@@ -104,14 +102,13 @@ def book(request, key):
         'tabs': tabs,
         'presets': PRESETS,
         'config': config,
-        'background_grid_class': GRID,
     })
 
 
 @require_GET
 @cache_control(public=True, max_age=PAGE_MAX_AGE)
 def credits(request):
-    return render(request, 'wordbrowser/credits.html', {'background_grid_class': GRID})
+    return render(request, 'wordbrowser/credits.html', {})
 
 
 # ----------------------------------------------------------------------- API

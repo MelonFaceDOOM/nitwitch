@@ -1,0 +1,11 @@
+{# Eight moon phases, one per 26px grid cell. Generated; ink is currentColor. #}
+<svg width="208" height="26" viewBox="0 0 208 26" aria-hidden="true" focusable="false">
+  <circle cx="13" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M 13 3 A 10 10 0 0 1 13 23 L 13 3 Z" fill="currentColor"/>
+  <circle cx="39" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M 39 3 A 10 10 0 0 1 39 23 A 5 10 0 0 0 39 3 Z" fill="currentColor"/>
+  <circle cx="65" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <circle cx="91" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M 91 3 A 10 10 0 0 0 91 23 A 5 10 0 0 1 91 3 Z" fill="currentColor"/>
+  <circle cx="117" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M 117 3 A 10 10 0 0 0 117 23 L 117 3 Z" fill="currentColor"/>
+  <circle cx="143" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M 143 3 A 10 10 0 0 0 143 23 A 5 10 0 0 0 143 3 Z" fill="currentColor"/>
+  <circle cx="169" cy="13" r="10" fill="currentColor"/>
+  <circle cx="195" cy="13" r="9.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M 195 3 A 10 10 0 0 1 195 23 A 5 10 0 0 1 195 3 Z" fill="currentColor"/>
+</svg>

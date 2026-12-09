@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Not found — Nitwitch{% endblock %}
+
+{% block content %}
+<section class="nw-panel nw-error">
+    <h1>Nothing here</h1>
+    <p>That page has moved or never existed. Try one of these:</p>
+    <ul>
+        <li><a href="{% url 'index' %}">Latest</a></li>
+        <li><a href="{% url 'articles:index' %}">Writing</a></li>
+        <li><a href="{% url 'wordbrowser:index' %}">Rare words</a></li>
+    </ul>
+</section>
+{% endblock %}
