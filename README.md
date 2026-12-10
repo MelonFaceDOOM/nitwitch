@@ -286,7 +286,60 @@ The NLTK WordNet data is only needed to build libraries, not to read them.
 
 ### Adding books (a new library)
 
-Build the library on the PC as usual, then copy it up and install it:
+Build the library on the PC as usual, then publish it from this repo's
+checkout on the PC with one command. Pass the rarewords commit it was built
+with and the library's sha256 (the rarewords project gives both):
+
+```powershell
+python tools/publish_rarewords.py --commit f412349 --sha256 bfa28753402e0e3ae2b85cc30c7fa67b9e9d3b49e5bc6a291b248d4afb45b2ba
+```
+
+It reads the file at `D:/code/new_words/data/library.sqlite` (or the path
+you give as the first argument), then runs these steps in this order. Each
+step works with the old version of the others:
+
+1. **preflight**: hashes the local file and stops if it doesn't match
+   `--sha256`. Then checks that `~/nitwitch`, its venv, `~/rarewords` and
+   the library folder exist on the server, and that the gunicorn master
+   runs as the SSH user.
+2. **package**: in `~/rarewords`, runs `git fetch` and a fast-forward to
+   `--commit`. Then it runs `pip install` into the site venv and sends the
+   gunicorn master `HUP`. gunicorn then starts new workers, which import
+   the new package, and stops the old ones once their requests finish. The
+   site stays up, and no sudo is needed because the master runs as
+   `melon`. The step waits up to 60 seconds for every old worker to be
+   replaced. This only works while the unit doesn't use `--preload`. It
+   refuses a clone with local changes, or one that is ahead of the commit.
+3. **upload**: `scp` to `~/rarewords-upload/` as a `.part` file. It
+   compares the sha256 on the server with the local one, then renames the
+   file into place.
+4. **install**: runs `manage.py rarewords_install` on the uploaded file,
+   checks that the symlink moved, and deletes the uploaded copy.
+
+It stops at the first failure. Each step checks before it acts and skips
+what is already done, so running it again continues from where it stopped:
+
+- a package already installed at that commit is left alone (the commit is
+  recorded in `venv/.rarewords-commit` once the reload succeeds);
+- a library that is already live, or already uploaded with the right hash,
+  is not sent again.
+
+Before a real run:
+
+```powershell
+python tools/publish_rarewords.py --commit f412349 --dry-run   # connects to nothing, prints every command
+python tools/publish_rarewords.py --commit f412349 --check     # runs only read-only commands on the server
+```
+
+Other flags: `--skip-package` or `--skip-library` does one half only. `-v`
+also prints the read-only commands. `--host` takes any ssh destination;
+without it, the SSH target is `SSH_USER@SSH_HOST` (plus `SSH_PORT` and
+`SSH_PKEY`) from `.env`, the same settings the DB tunnel uses. Server paths
+have flags too (`--site`, `--venv`, `--clone`, `--library`, `--staging`,
+`--service`); run with `--help`. The script uses only the standard library
+and the `ssh`/`scp` on PATH. Tests: `python -m unittest discover -s tools -p "test_*.py"`.
+
+By hand, the library half is:
 
 ```bash
 scp data/library.sqlite server:~/library-new.sqlite          # from the PC
