@@ -78,7 +78,7 @@ class FakeServer:
             if not self.ahead:
                 self.head = m[1]
             return 0, ''
-        if 'pip install' in cmd or 'import rarewords.store' in cmd:
+        if 'pip install' in cmd or 'import rarewords.reader' in cmd:
             return 0, ''
         if cmd.startswith('pid=$(systemctl show -p MainPID'):
             assert 'kill -HUP' in cmd and 'sudo' not in cmd

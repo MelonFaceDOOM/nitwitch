@@ -255,38 +255,41 @@ matches write endpoints, if you want POSTs held tighter.)
 
 The `wordbrowser` app shows the rare words, phrases and old meanings in each
 book of a library built offline by the `rarewords` package (a private repo,
-MelonFaceDOOM/rarewords). The site only reads the library: one SQLite file, or
-a release folder (the library's files plus a `manifest.json` naming each with
-its sha256), replaced as a whole when books are added. Nothing about it is in
-Postgres.
+MelonFaceDOOM/rarewords). The site only reads the library, as a **release**:
+a folder holding `manifest.json` (format, name, each file with its size and
+sha256), an `index.sqlite`, and the books' text in parts of 4,000 books
+(`text-0001.sqlite`, ...). The package's `rarewords release` command makes
+one. A release is replaced as a whole when books are added. Nothing about it
+is in Postgres.
 
 - Pages:
   - `/rarewords/`: the library's numbers, a word finder and a book finder (suggestions as you type, from `api/suggest/`), a word of the day, and short lists to explore.
   - `/rarewords/words/`: every headword, phrase and old meaning, searched and paged on the server.
   - `/rarewords/books/`: every book.
   - `/rarewords/<book>/` and `/rarewords/word/<word>/`: one book, one word.
-- Book addresses never take the site's own names (`words`, `books`, `credits`, `word`, `api`).
-- **First visit after a new library or a restart:**
-  - Each worker builds its whole-library lists, which takes a few seconds.
-  - Every request after that is served from memory.
+- **Book addresses** come from the release (`books.key`): fixed per work, never reused, and never one of the site's own names (`words`, `books`, `credits`, `word`, `api`, and a few kept for later). A second copy's address, and a book's internal name, redirect to the work.
+- **Nothing adds up the library at run time.**
+  - Totals, orders and per-word figures come from tables the release was made with, through the package's read-only `Reader`.
+  - Every list is read one page at a time, including a book's lists: the book page asks the API for 50 entries at a time, already filtered by the rarity setting and in reading order.
+  - The Words and Books pages stop at page 200; past that a search narrows the list.
+  - A word page reads at most the 300 books that use the word most. Its figures and timeline cover every book.
   - The word of the day is chosen by date, so everyone sees the same word all day.
 - `RAREWORDS_LIBRARY` (in `.env`; default `/mnt/md0/rarewords/library.sqlite`)
-  is the path the site reads: a file or a release folder. On the server it is a
-  symlink to a dated copy.
-- **Read-only.**
-  - Each worker thread keeps one read-only connection to the library. In production it is opened as immutable; with `DEBUG` on it is not, so a library rebuilt under a running dev server is still read correctly. `RAREWORDS_IMMUTABLE` overrides this.
-  - Opening never writes. A library missing a table or column the site reads, or stating a newer `format_version` in its `meta` table, is refused with a 503 rather than failing inside a page.
-- **Speed:** `manage.py rarewords_bench [file or release folder] [--runs N] [--strict]` times every kind of page, cold and warm, against the budgets in the scaling plan:
+  is the release folder the site reads. On the server it is a symlink to
+  `releases/<name>/` beside it.
+- **Read-only.** Each worker thread keeps one `Reader` per release. It opens every file read-only and immutable, writes nothing, and refuses any release format but 2, which the site then answers with a 503.
+- **Speed:** `manage.py rarewords_bench [release folder] [--runs N] [--strict]` times every kind of page, cold and warm, against the budgets in the scaling plan:
   - a page under 100 ms;
   - an API call under 50 ms;
   - a fresh worker's first page under 1 s;
   - a page's HTML under 100 KB.
   It writes nothing to the site's database. Run it against a new library before installing it.
-- If the file or the package is missing, `/rarewords/` answers 503 and the
-  rest of the site is unaffected.
-- Every cache (in-process lists, the 7-day browser cache on the JSON API, the
-  ETags) is keyed on the file's identity, so installing a new library needs no
-  restart and no cache clearing.
+- If the release or the package is missing, `/rarewords/` answers 503 and the
+  rest of the site is unaffected. The package must be recent enough to have
+  `rarewords.reader` (rarewords commit 0098622 or later).
+- Every cache (in-process pages, the 7-day browser cache on the JSON API, the
+  ETags) is keyed on the release's identity, so installing a new library needs
+  no restart and no cache clearing.
 - The JSON endpoints share the `rarewords_api` rate (`600/10m,3000/d` per IP).
 - The site's copy of the credits is `/rarewords/credits/`. The library's
   `LICENSING.md` says what each source requires; keep the two in step.
@@ -336,15 +339,17 @@ step works with the old version of the others:
    compares the sha256 on the server with the local one, then renames the
    file into place.
 4. **install**: runs `manage.py rarewords_install` on the uploaded file,
-   checks that the symlink moved, and deletes the uploaded copy.
+   which makes it into a release folder, checks that the symlink moved, and
+   deletes the uploaded copy.
 
 It stops at the first failure. Each step checks before it acts and skips
 what is already done, so running it again continues from where it stopped:
 
 - a package already installed at that commit is left alone (the commit is
   recorded in `venv/.rarewords-commit` once the reload succeeds);
-- a library that is already live, or already uploaded with the right hash,
-  is not sent again.
+- a library already uploaded with the right hash is not sent again. (Since
+  the live library became a release folder, the tool can no longer tell that
+  it is already live; a second run installs it again as a new release.)
 
 Before a real run:
 
@@ -368,21 +373,25 @@ scp data/library.sqlite server:~/library-new.sqlite          # from the PC
 cd ~/nitwitch && venv/bin/python manage.py rarewords_install ~/library-new.sqlite
 ```
 
-`rarewords_install` copies the file next to `RAREWORDS_LIBRARY` as
-`library-YYYYMMDD-HHMMSS.sqlite`, runs an integrity check, opens it the way
-the site will, then swaps the symlink atomically. It keeps the last three
-copies; to roll back, run it again with an older one:
+`rarewords_install` takes either a library file or a release folder:
+
+- **A file** is made into a release with the package's own export, in
+  `releases/<date-time>/` next to `RAREWORDS_LIBRARY`. That takes seconds for
+  today's library; a library of tens of thousands of books is exported where
+  it is built and sent as a folder.
+- **A release folder** is copied to `releases/<its name>/`.
+
+Every file is checked against the manifest's size and sha256, and the release
+is opened the way the site will open it. On any failure the command leaves
+nothing behind. Then it swaps the symlink atomically and keeps the last three
+releases. To roll back, run it again with an older one:
 
 ```bash
-venv/bin/python manage.py rarewords_install /mnt/md0/rarewords/library-20261201-101500.sqlite
+venv/bin/python manage.py rarewords_install /mnt/md0/rarewords/releases/2026-12-01-101500
 ```
 
-A release folder is installed the same way. `rarewords_install` copies it to
-`releases/<name>/` next to `RAREWORDS_LIBRARY` and checks every file against
-the manifest's size and sha256. It refuses the release, leaving nothing behind,
-if any file is missing or differs. Then it points the symlink at the folder.
-`manage.py rarewords_release library.sqlite <out> --name <date>` turns a single
-file into such a folder, until the rarewords build writes them itself.
+Library files installed before releases (`library-*.sqlite` beside the
+symlink) are no longer read and can be deleted once a release is live.
 
 The gunicorn user needs read access to the folder and files only. Never put
 `books/`, `books_text/` or test libraries on the server.

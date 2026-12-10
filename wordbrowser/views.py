@@ -184,6 +184,7 @@ def book(request, key):
             'word': reverse('wordbrowser:word', args=['LEMMA']),
         },
         'firstBatch': library.FIRST_BATCH,
+        'page': library.LIST_PAGE,
     }
     return render(request, 'wordbrowser/book.html', {
         'book': found,
@@ -205,12 +206,26 @@ def word(request, lemma):
         return redirect('wordbrowser:word', lemma=moved)
     if found is None:
         raise Http404('No book in the library lists this word.')
+    books = pager = sorts = None
+    if found['rare']:
+        try:
+            books = wordpage.books(found['lemma'], request.GET.get('sort', 'uses'),
+                                   browse.page_number(request.GET.get('page')))
+        except library.Unavailable:
+            return _unavailable(request)
+        pager = {name: url and url + '#books' for name, url in _pager(request, books).items()}
+        sorts = [{'label': label, 'active': name == books['order'],
+                  'url': _query_url(request, sort=None if name == 'uses' else name) + '#books'}
+                 for name, label in wordpage.BOOKS_ORDERS.items()]
     return render(request, 'wordbrowser/word.html', {
         'word': found,
+        'books': books,
+        'book_sorts': sorts,
+        'pager': pager,
         'config': {
             'lemma': found['lemma'],
             'version': ver,
-            'urls': {'uses': reverse('wordbrowser:api_word_uses')},
+            'urls': {'uses': reverse('wordbrowser:api_word_uses'), 'rows': reverse('wordbrowser:api_word_rows')},
         },
     })
 
@@ -244,11 +259,16 @@ def _book_or_404(key):
 @_api
 def api_list(request, key, name):
     try:
-        body = library.list_json(_book_or_404(key)['slug'], name)
+        cutoff = float(request.GET['cutoff']) if request.GET.get('cutoff') else None
+        offset = int(request.GET.get('offset', 0))
+        body = library.list_page(_book_or_404(key)['slug'], name, cutoff, offset)
     except library.Unavailable:
         return _unavailable(request, as_json=True)
     except KeyError:
         return JsonResponse({'error': 'not found'}, status=404)
+    except ValueError:
+        return JsonResponse({'error': f'cutoff is one of {", ".join(map(str, library.CUTOFFS))}; '
+                                      'offset is a whole number'}, status=400)
     return HttpResponse(body, content_type='application/json; charset=utf-8')
 
 
@@ -283,6 +303,17 @@ def api_word_uses(request):
     try:
         data = wordpage.uses(request.GET['w'], request.GET['m'], request.GET['b'],
                              request.GET.get('offset', 0), request.GET.get('size', wordpage.SENTENCES))
+    except library.Unavailable:
+        return _unavailable(request, as_json=True)
+    except (KeyError, ValueError):
+        return JsonResponse({'error': 'not found'}, status=404)
+    return JsonResponse(data, json_dumps_params={'ensure_ascii': False})
+
+
+@_api
+def api_word_rows(request):
+    try:
+        data = wordpage.rows(request.GET['w'], request.GET['m'], request.GET.get('offset', 0))
     except library.Unavailable:
         return _unavailable(request, as_json=True)
     except (KeyError, ValueError):

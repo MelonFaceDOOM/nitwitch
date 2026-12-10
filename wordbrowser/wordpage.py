@@ -1,11 +1,19 @@
 """A word's page: the books in the library that list it, grouped by meaning,
 with a chart of where those books fall in time.
 
-Built from ``rarewords.words.page()``, which reads only the library file.
-Each book's uses are grouped by the definition judged for each use
-(``meanings``); a library file made before uses were judged one by one has
-only the definition fitted to one use, and then the whole book sits under
-that meaning. A work held twice (``same_as``) is counted once.
+Built from the release Reader's ``page()``. Each book's uses are grouped by
+the definition judged for each use (``meanings``); a book where only one use
+was judged sits wholly under that meaning, and a book where none was (most
+books outside the seed set) under the dictionary's general definition. A work
+held twice is counted once.
+
+A common word is in thousands of books. The page reads at most
+``BOOKS_READ`` of them (the ones that use it most); its figures (books, uses,
+the timeline) are the release's totals over every book. Each meaning shows
+its first ``BOOKS_SHOWN`` books in the HTML and the rest come from
+``rows()`` when asked for. The chart has a dot per book only while it can
+show every book in at most ``DOTS_MAX`` dots. ``books()`` pages through
+every book that uses the word.
 
 Everything here is cached per library version and headword.
 """
@@ -27,6 +35,11 @@ BOOKS_SHOWN = 6          # books listed under a meaning before "All N books"
 THIN = 5                 # spans with fewer books in the library are hatched
 SPAN = 25                # years per bar, as in rarewords.words.timeline
 NONE = '\0none'          # group key: uses no listed definition fits
+BOOKS_READ = 300         # books a word page reads (most uses first); the rest are counted, not listed
+DOTS_MAX = 300           # more dots than this and the chart shows bars only
+MORE_ROWS = 50           # books of one meaning loaded at a time after the first BOOKS_SHOWN
+BOOKS_PAGE = 50          # books a page in the Books section
+BOOKS_ORDERS = {'uses': 'Most uses', 'year': 'By year'}
 
 
 def plural(n: int, one: str, many: str | None = None) -> str:
@@ -43,13 +56,22 @@ def _years(rows: list[dict]) -> str:
 
 # ------------------------------------------------------------------ grouping
 
+def _listed(book: dict) -> dict:
+    """What a row needs of a book (a Reader row, with its key)."""
+    title, _ = library.split_title(book['title'])
+    year = library.year_of(book)
+    approximate = book.get('year_from') == 'author'
+    return {'slug': book['slug'], 'key': book['key'], 'title': title, 'author': book['author'] or '',
+            'year': year, 'when': (f'c. {year}' if approximate else str(year)) if year else ''}
+
+
 def _row(book: dict, places: list[int], **extra) -> dict:
     return {
         'slug': book['slug'],
         'key': book['key'],   # the readable address: the only name the page shows
         'url': reverse('wordbrowser:book', args=[book['key']]),
         'title': book['title'],
-        'by': ', '.join(x for x in (book['author'], str(book['year'] or '')) if x),
+        'by': ', '.join(x for x in (book['author'], book['when']) if x),
         'year': book['year'],
         'places': places,
         'uses': len(places),
@@ -66,7 +88,7 @@ def _ordered(places: list[int], first: int | None) -> list[int]:
     return places
 
 
-def _rare_groups(page: dict, by_slug: dict) -> list[dict]:
+def _rare_groups(page: dict) -> list[dict]:
     groups: dict[object, dict] = {}
 
     def add(key, meaning: dict | None, row: dict) -> None:
@@ -82,9 +104,7 @@ def _rare_groups(page: dict, by_slug: dict) -> list[dict]:
         group['rows'].append(row)
 
     for book in page['books']:
-        listed = by_slug.get(book['slug'])
-        if book['same_as'] or listed is None or listed['slug'] != book['slug']:
-            continue
+        listed = _listed(book)
         split, fitted = book.get('meanings'), book.get('definition') or {}
         at = fitted.get('at')
         common = {'list': book['list'], 'count': book['count']}
@@ -126,13 +146,13 @@ def _note(uses: int, count: int, judged: int, state: str, many: bool) -> str:
     return plural(count, 'use')
 
 
-def _old_groups(old: dict, by_slug: dict) -> list[dict]:
+def _old_groups(old: dict, keys: dict) -> list[dict]:
     groups: dict[str, dict] = {}
     order = {meaning: i for i, meaning in enumerate(old['meanings'])}
     for book in old['books']:
-        listed = by_slug.get(book['slug'])
-        if book['same_as'] or listed is None or listed['slug'] != book['slug']:
+        if book['same_as'] or book['slug'] not in keys:
             continue
+        listed = _listed({**book, 'key': keys[book['slug']]})
         split = book.get('by_meaning') or [
             # An older file: only the combined label, so each part gets every stored use.
             {'meaning': part, 'uses': list(range(book['count']))} for part in book['meaning'].split(' / ')
@@ -161,9 +181,9 @@ def _finish(groups: list[dict], prefix: str) -> list[dict]:
         group['uses'] = sum(r['uses'] for r in group['rows'])
         group['years'] = _years(group['rows'])
         group['more'] = group['books'] > BOOKS_SHOWN
-        for j, row in enumerate(group['rows']):
+        group['shown'] = group['rows'][:BOOKS_SHOWN]
+        for row in group['rows']:
             row['id'] = f"{group['key']}-{row['key']}"
-            row['hidden'] = j >= BOOKS_SHOWN
     homes: dict[str, list[dict]] = {}
     for group in groups:
         for row in group['rows']:
@@ -182,9 +202,11 @@ def _pct(value: float) -> str:
     return f'{value:.2f}%'
 
 
-def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str) -> dict | None:
+def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, every_book: bool) -> dict | None:
     """Rows, each a whole unit: two for the bars, one per lane, one for the axis.
 
+    The lanes of dots are drawn only when ``every_book`` is read and there
+    are at most ``DOTS_MAX`` dots; otherwise the chart is bars only.
     Horizontal positions are percentages, so the chart fits any width
     without scaling its rows or dots."""
     if len(groups) > LANES + 1:
@@ -200,13 +222,35 @@ def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str) -
             lane.update(num='+', colour=GREY, href=first['key'], label='Other meanings')
 
     years = [r['year'] for g in groups for r in g['rows'] if r['year']]
-    if not years:
+    dated = [t for t in timeline if t['books']]
+    if not years and not dated:
         return None
-    hi = max(1950, -(-(max(years) + 1) // SPAN) * SPAN)
-    lo = min(min(years) // SPAN * SPAN - SPAN, hi - 150)
+    first_year = min([*years, *(t['from'] for t in dated)])
+    last_year = max([*years, *(t['to'] for t in dated)])
+    hi = max(1950, -(-(last_year + 1) // SPAN) * SPAN)
+    lo = min(first_year // SPAN * SPAN - SPAN, hi - 150)
     x = lambda year: (year - lo) / (hi - lo) * 100
 
     bars = 2 * U
+    for i, lane in enumerate(lanes):
+        uses: dict[str, tuple[dict, int, dict]] = {}
+        for group in lane['groups']:
+            for row in group['rows']:
+                if row['year']:
+                    seen = uses.get(row['slug'])
+                    uses[row['slug']] = (row, (seen[1] if seen else 0) + row['uses'], seen[2] if seen else group)
+        lane['dots'] = sorted(({
+            'x': _pct(x(row['year'])), 'n': n,
+            'r': f"{min(10, 3.2 + 2.2 * math.sqrt(max(n - 1, 0))):.1f}",
+            'href': f"{group['key']}-{row['key']}",
+            'title': f"{row['title']}, {row['year']}: {plural(n, what)}",
+        } for row, n, group in uses.values()), key=lambda d: -d['n'])  # small dots on top
+    dots = sum(len(lane['dots']) for lane in lanes)
+    if not every_book or dots > DOTS_MAX:
+        lanes, dots = [], 0
+    for i, lane in enumerate(lanes):
+        lane['cy'] = f'{bars + i * U + U / 2:.1f}'
+
     height = bars + len(lanes) * U + U
     spans = []
     peak = max((t['per_million'] for t in timeline), default=0) or 1
@@ -222,31 +266,13 @@ def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str) -
                      f"{plural(t['books'], 'book')} of {t['library_books']} in the library",
         })
 
-    dots = []
-    for i, lane in enumerate(lanes):
-        cy = bars + i * U + U / 2
-        uses: dict[str, tuple[dict, int, dict]] = {}
-        for group in lane['groups']:
-            for row in group['rows']:
-                if row['year']:
-                    seen = uses.get(row['slug'])
-                    uses[row['slug']] = (row, (seen[1] if seen else 0) + row['uses'], seen[2] if seen else group)
-        for row, n, group in uses.values():
-            dots.append({
-                'x': _pct(x(row['year'])), 'y': f'{cy:.1f}',
-                'r': f"{min(10, 3.2 + 2.2 * math.sqrt(max(n - 1, 0))):.1f}", 'n': n,
-                'colour': lane['colour'], 'href': f"{group['key']}-{row['key']}",
-                'title': f"{row['title']}, {row['year']}: {plural(n, what)}",
-            })
-    dots.sort(key=lambda d: -d['n'])  # small dots on top
-
-    step = 100 if hi - lo > 260 else 50
+    step = next(step for step in (50, 100, 200, 500, 1000) if (hi - lo) / step <= 10)  # at most ten labels
     axis = height - U
     ticks = [{'x': _pct(x(year)), 'year': year} for year in range(-(-lo // step) * step, hi + 1, step)]
     return {
-        'id': chart_id, 'lanes': lanes, 'height': height, 'hatch_height': height - U,
+        'id': chart_id, 'lanes': lanes, 'dots': dots, 'height': height, 'hatch_height': height - U,
         'rules': [bars + i * U + .5 for i in range(len(lanes) + 1)],
-        'spans': spans, 'dots': dots, 'ticks': ticks, 'axis': axis, 'axis_text': axis + 19,
+        'spans': spans, 'ticks': ticks, 'axis': axis, 'axis_text': axis + 19,
         'tick_end': axis + 5,
     }
 
@@ -273,43 +299,62 @@ def _summary(rare: dict | None, old: dict | None) -> str:
     return ' '.join(parts)
 
 
-def _section(groups: list[dict], timeline: list[dict], chart_id: str, what: str) -> dict | None:
+def _section(groups: list[dict], timeline: list[dict], chart_id: str, what: str,
+             totals: dict | None = None) -> dict | None:
     if not groups:
         return None
     rows = {r['slug']: r for g in groups for r in g['rows']}
+    books = totals['books'] if totals else len(rows)
     return {
         'groups': groups,
-        'books': len(rows),
-        'uses': sum(r['count'] for r in rows.values()),
-        'years': _years(list(rows.values())),
-        'chart': _chart(groups, timeline, chart_id, what),
+        'books': books,
+        'listed': len(rows),
+        'uses': totals['uses'] if totals else sum(r['count'] for r in rows.values()),
+        'years': totals['years'] if totals else _years(list(rows.values())),
+        'chart': _chart(groups, timeline, chart_id, what, every_book=len(rows) >= books),
     }
+
+
+def _keys(store, slugs: set[str]) -> dict[str, str]:
+    """The readable address of each of some books, by internal name (works only)."""
+    found, slugs = {}, sorted(slugs)
+    for start in range(0, len(slugs), 500):
+        part = slugs[start:start + 500]
+        found.update(store.db.execute(
+            f"SELECT slug, key FROM books WHERE work_id = id AND slug IN ({','.join('?' * len(part))})", part))
+    return found
 
 
 @functools.lru_cache(maxsize=512)
 def _build(ver: str, lemma: str) -> dict | None:
-    from rarewords import words
-
     with library.open_store() as store:
-        page = words.page(store, lemma)
-    if page is None:
-        return None
-    by_slug = library.catalogue()['by_slug']
+        page = store.page(lemma, order='uses', limit=BOOKS_READ)
+        if page is None:
+            return None
+        summary = store.word_summary(lemma) if page['books'] else None
+        old_data = page['old_meanings']
+        keys = _keys(store, {book['slug'] for book in old_data['books']}) if old_data else {}
 
-    rare = _section(_rare_groups(page, by_slug), page['timeline'], 'rare', 'use')
+    rare = None
+    if summary:
+        first = [entry['first_year'] for entry in summary['lists'] if entry['first_year'] and entry['first_year'] < 9999]
+        last = [entry['last_year'] for entry in summary['lists'] if entry['last_year'] and entry['last_year'] < 9999]
+        span = (str(min(first)) if min(first) == max(last) else f'{min(first)}–{max(last)}') if first and last else ''
+        rare = _section(_rare_groups(page), page['timeline'], 'rare', 'use',
+                        {'books': page['totals']['books'], 'uses': page['totals']['uses'], 'years': span})
     if rare:
         rare['phrase'] = all(r['list'] == 'phrases' for g in rare['groups'] for r in g['rows'])
         states = {r['slug']: r['state'] for g in rare['groups'] for r in g['rows']}
         rare['some'] = sum(1 for state in states.values() if state == 'some')
         rare['first'] = sum(1 for state in states.values() if state == 'first')
-    old_data = page['old_meanings']
-    old = _section(_old_groups(old_data, by_slug), old_data['timeline'], 'old', 'checked use') if old_data else None
+    old = _section(_old_groups(old_data, keys), old_data['timeline'], 'old', 'checked use') if old_data else None
     if not rare and not old:
         return None
 
-    places = {}
+    places, groups = {}, {}
     for section in (rare, old):
         for group in (section or {}).get('groups', ()):
+            groups[group['key']] = group
             for row in group['rows']:
                 places[(group['key'], row['key'])] = {
                     'slug': row['slug'], 'list': row['list'], 'places': row['places'], 'unsure': set(row['unsure']),
@@ -323,6 +368,7 @@ def _build(ver: str, lemma: str) -> dict | None:
         'rare': rare,
         'old': old,
         'places': places,
+        'groups': groups,
     }
 
 
@@ -343,6 +389,44 @@ def find(lemma: str) -> tuple[dict | None, str | None]:
     if len(homes) == 1:
         return None, homes[0]
     return None, None
+
+
+def rows(lemma: str, meaning: str, offset: int) -> dict:
+    """More books under one meaning, ``MORE_ROWS`` from ``offset``, as the
+    page's own rows are. KeyError if unknown."""
+    found = _build(library.version(), lemma)
+    if found is None:
+        raise KeyError(lemma)
+    group = found['groups'][meaning]
+    offset = max(int(offset), 0)
+    return {
+        'total': group['books'], 'offset': offset,
+        'rows': [{'id': row['id'], 'b': row['key'], 'url': row['url'], 'title': row['title'], 'by': row['by'],
+                  'note': row['note'], 'count_title': row.get('count_title', ''), 'also': row['also']}
+                 for row in group['rows'][offset:offset + MORE_ROWS]],
+    }
+
+
+@functools.lru_cache(maxsize=512)
+def _books(ver: str, lemma: str, order: str, page: int) -> dict:
+    from .browse import _paged
+    with library.open_store() as store:
+        total, _ = store.word_books(lemma, order, limit=0, details=False)
+        paging = _paged(total, page)
+        _, found = store.word_books(lemma, order, limit=BOOKS_PAGE, offset=paging['offset'], details=False)
+    rows = []
+    for book in found:
+        listed = _listed(book)
+        rows.append({'key': listed['key'], 'url': reverse('wordbrowser:book', args=[listed['key']]),
+                     'title': listed['title'], 'by': ', '.join(x for x in (listed['author'], listed['when']) if x),
+                     'uses': book['count'], 'counts': book['kind'] == 'counts'})
+    return {'order': order, 'total': total, 'rows': rows, **paging}
+
+
+def books(lemma: str, order: str, page: int) -> dict:
+    """One page of every book that uses a word (``BOOKS_PAGE`` a page), by
+    uses or by year."""
+    return _books(library.version(), lemma, order if order in BOOKS_ORDERS else 'uses', page)
 
 
 SENTENCES = 10

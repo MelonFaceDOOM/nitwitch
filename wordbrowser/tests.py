@@ -5,12 +5,13 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from . import library
+from . import library, wordpage
 
 HAVE_RAREWORDS = importlib.util.find_spec('rarewords') is not None
 
@@ -88,6 +89,17 @@ def build_library(path):
             store.db.execute("UPDATE books SET year = 1851 WHERE slug = 'herman-melville_moby-dick'")
 
 
+def build_release(folder, name='test'):
+    """The test library, made into a release in `folder` (as the rarewords build makes one)."""
+    from rarewords.release import export
+
+    source = os.path.join(folder, 'library.sqlite')
+    build_library(source)
+    release = os.path.join(folder, name)
+    export(source, release, name=name, report=lambda *args: None)
+    return release
+
+
 class SplitTitleTests(SimpleTestCase):
     def test_splits(self):
         self.assertEqual(library.split_title('Moby Dick; Or, The Whale'), ('Moby Dick', 'Or, The Whale'))
@@ -106,15 +118,14 @@ class BrowserTests(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        cls.path = os.path.join(cls._dir.name, 'library.sqlite')
-        build_library(cls.path)
+        cls.path = build_release(cls._dir.name)
         cls._settings = override_settings(RAREWORDS_LIBRARY=cls.path)
         cls._settings.enable()
 
     @classmethod
     def tearDownClass(cls):
         cls._settings.disable()
-        library.close()
+        library.clear_caches()
         cls._dir.cleanup()
         super().tearDownClass()
 
@@ -122,21 +133,23 @@ class BrowserTests(TestCase):
         response = self.client.get(reverse(f'wordbrowser:api_{kind}', args=[key, name]), params)
         return response, (json.loads(response.content) if response['Content-Type'].startswith('application/json') else None)
 
-    # ------------------------------------------------------------ catalogue
-    def test_keys_and_hidden_copies(self):
-        books = library.catalogue()['books']
-        self.assertEqual([b['key'] for b in books], ['moby-dick', 'poems-dickinson', 'poems-keats'])
-        moby = books[0]
-        self.assertEqual(moby['subtitle'], 'Or, The Whale')
-        self.assertEqual(moby['year'], 1851)
+    # ------------------------------------------------------------ books
+    def test_book_records_and_copies(self):
+        moby, canonical = library.find_book('moby-dick')
+        self.assertTrue(canonical)
+        self.assertEqual((moby['title'], moby['subtitle'], moby['year']), ('Moby Dick', 'Or, The Whale', 1851))
         # ishmael (0.9) is above the default cutoff; dusk has no score, so it always shows.
-        self.assertEqual(moby['at_default'], {'words': 2, 'phrases': 1})
         self.assertEqual(moby['by_cutoff']['words'], {0.5: 1, 0.7: 2, 0.85: 2, 0.95: 3})
+        self.assertEqual(moby['counts']['words'], 3)
+        # Keats's second copy is found by its own address and its internal name, and leads to the work.
+        for name in ('poems-keats-2', 'keats_poems-copy'):
+            copy, canonical = library.find_book(name)
+            self.assertEqual((copy['key'], canonical), ('poems-keats', False))
+        self.assertEqual(library.find_book('nope'), (None, False))
 
     def test_rights_lines_never_name_gutenberg(self):
-        rights = {b['key']: b['rights'] for b in library.catalogue()['books']}
-        self.assertIn('Standard Ebooks', rights['moby-dick'])
-        self.assertEqual(rights['poems-keats'], 'Text: public domain in the USA.')
+        self.assertIn('Standard Ebooks', library.find_book('moby-dick')[0]['rights'])
+        self.assertEqual(library.find_book('poems-keats')[0]['rights'], 'Text: public domain in the USA.')
 
     # ------------------------------------------------------------ pages
     def test_index(self):
@@ -158,7 +171,6 @@ class BrowserTests(TestCase):
         self.assertContains(response, reverse('wordbrowser:word', args=['leviathan']))
         found = self.client.get(reverse('wordbrowser:words'), {'q': 'lev'}).context['found']
         self.assertEqual([r['lemma'] for r in found['rows']], ['leviathan'])
-        # One or two letters read the list kept in memory; longer queries the library's index.
         found = self.client.get(reverse('wordbrowser:words'), {'q': 'L'}).context['found']
         self.assertEqual([r['lemma'] for r in found['rows']], ['leviathan'])
         found = self.client.get(reverse('wordbrowser:words'), {'sort': 'rarest'}).context['found']
@@ -170,6 +182,8 @@ class BrowserTests(TestCase):
 
     def test_words_paging(self):
         from . import browse
+        library.clear_caches()
+        self.addCleanup(library.clear_caches)
         with self.settings():
             old = browse.PAGE
             browse.PAGE = 3
@@ -184,7 +198,7 @@ class BrowserTests(TestCase):
 
     def test_books_page(self):
         response = self.client.get(reverse('wordbrowser:books'))
-        self.assertEqual([r['key'] for r in response.context['found']['rows']], ['moby-dick', 'poems-dickinson', 'poems-keats'])
+        self.assertEqual([r['key'] for r in response.context['found']['rows']], ['moby-dick', 'poems', 'poems-keats'])
         moby = response.context['found']['rows'][0]
         self.assertEqual((moby['words'], moby['phrases'], moby['senses']), (2, 1, 1))
         self.assertNotContains(response, 'keats_poems')
@@ -193,7 +207,9 @@ class BrowserTests(TestCase):
         found = self.client.get(reverse('wordbrowser:books'), {'written': '1800s'}).context['found']
         self.assertEqual([r['key'] for r in found['rows']], ['moby-dick'])
         found = self.client.get(reverse('wordbrowser:books'), {'sort': 'author'}).context['found']
-        self.assertEqual([r['key'] for r in found['rows']], ['poems-dickinson', 'poems-keats', 'moby-dick'])
+        self.assertEqual([r['key'] for r in found['rows']], ['poems', 'moby-dick', 'poems-keats'])
+        found = self.client.get(reverse('wordbrowser:books'), {'sort': 'words'}).context['found']
+        self.assertEqual(found['rows'][0]['key'], 'moby-dick')
 
     def test_suggest(self):
         response = self.client.get(reverse('wordbrowser:api_suggest', args=['words']), {'q': ' Go '})
@@ -227,7 +243,7 @@ class BrowserTests(TestCase):
 
     def test_reserved_keys(self):
         self.assertTrue(library.RESERVED_KEYS >= {'words', 'books'})
-        keys = {b['key'] for b in library.catalogue()['books']}
+        keys = {r['key'] for r in self.client.get(reverse('wordbrowser:books')).context['found']['rows']}
         self.assertFalse(keys & library.RESERVED_KEYS)
 
     def test_book_page(self):
@@ -246,8 +262,9 @@ class BrowserTests(TestCase):
     def test_internal_names_redirect(self):
         response = self.client.get(reverse('wordbrowser:book', args=['herman-melville_moby-dick']))
         self.assertRedirects(response, reverse('wordbrowser:book', args=['moby-dick']), status_code=301)
-        response = self.client.get(reverse('wordbrowser:book', args=['keats_poems-copy']))
-        self.assertRedirects(response, reverse('wordbrowser:book', args=['poems-keats']), status_code=301)
+        for name in ('keats_poems-copy', 'poems-keats-2'):
+            response = self.client.get(reverse('wordbrowser:book', args=[name]))
+            self.assertRedirects(response, reverse('wordbrowser:book', args=['poems-keats']), status_code=301)
 
     def test_unknown_book(self):
         self.assertEqual(self.client.get(reverse('wordbrowser:book', args=['nope'])).status_code, 404)
@@ -289,6 +306,48 @@ class BrowserTests(TestCase):
                        {'w': 'leviathan', 'm': 'r1'}):
             self.assertEqual(self.client.get(url, params).status_code, 404)
 
+    def test_word_books_section(self):
+        response = self.word('gossamer')
+        books = response.context['books']
+        self.assertEqual(books['total'], 2)
+        self.assertEqual({row['key'] for row in books['rows']}, {'poems', 'poems-keats'})
+        self.assertContains(response, 'id="books"')
+        self.assertEqual([s['active'] for s in response.context['book_sorts']], [True, False])
+        response = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year'})
+        self.assertEqual(response.context['books']['order'], 'year')
+        self.assertIsNone(self.word('crew').context['books'])  # only old meanings: no Books section
+
+    def test_word_rows_beyond_the_first_few(self):
+        with mock.patch.object(wordpage, 'BOOKS_SHOWN', 0):
+            library.clear_caches()
+            try:
+                response = self.word('leviathan')
+                self.assertNotContains(response, 'id="r1-moby-dick"')
+                self.assertContains(response, 'All 1 books')
+                url = reverse('wordbrowser:api_word_rows')
+                data = json.loads(self.client.get(url, {'w': 'leviathan', 'm': 'r1'}).content)
+                self.assertEqual(data['total'], 1)
+                row = data['rows'][0]
+                self.assertEqual((row['id'], row['b'], row['note']), ('r1-moby-dick', 'moby-dick', '2 of 3 uses'))
+                self.assertEqual(json.loads(self.client.get(url, {'w': 'leviathan', 'm': 'r1', 'offset': 1}).content)['rows'], [])
+                for params in ({'w': 'leviathan', 'm': 'r9'}, {'w': 'nope', 'm': 'r1'}, {'w': 'leviathan'},
+                               {'w': 'leviathan', 'm': 'r1', 'offset': 'x'}):
+                    self.assertEqual(self.client.get(url, params).status_code, 404)
+            finally:
+                library.clear_caches()
+
+    def test_chart_without_dots(self):
+        with mock.patch.object(wordpage, 'DOTS_MAX', 0):
+            library.clear_caches()
+            try:
+                response = self.word('leviathan')
+                chart = response.context['word']['rare']['chart']
+                self.assertEqual((chart['lanes'], chart['dots'], chart['height']), ([], 0, 26 * 3))  # bars and axis
+                self.assertContains(response, 'too many books to draw a dot for each')
+                self.assertNotContains(response, 'class="wp-dots"')
+            finally:
+                library.clear_caches()
+
     def test_old_meaning_word(self):
         response = self.word('crew')
         self.assertContains(response, 'everyday word')
@@ -314,16 +373,39 @@ class BrowserTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('max-age=604800', response['Cache-Control'])
         self.assertTrue(response.has_header('ETag'))
-        self.assertEqual([e['lemma'] for e in data], ['ishmael', 'leviathan', 'dusk'])  # order met
-        leviathan = data[1]
+        # The default setting leaves out ishmael (known by 90%); dusk has no score, so it stays.
+        self.assertEqual((data['total'], data['offset'], data['size']), (2, 0, library.LIST_PAGE))
+        self.assertEqual([e['lemma'] for e in data['entries']], ['leviathan', 'dusk'])
+        leviathan = data['entries'][0]
         self.assertEqual(leviathan['definition'], {'text': 'a sea monster', 'fitted': True, 'of': None})
         self.assertEqual(leviathan['places'], 3)
-        self.assertEqual(data[2]['definition'], {'text': 'twilight', 'fitted': False, 'of': None})
+        self.assertEqual(leviathan['first'], [0, 0, 21])  # section, paragraph, character
+        self.assertEqual(data['entries'][1]['definition'], {'text': 'twilight', 'fitted': False, 'of': None})
+        _, data = self.api('list', 'moby-dick', 'words', cutoff='0.95')
+        self.assertEqual([e['lemma'] for e in data['entries']], ['ishmael', 'leviathan', 'dusk'])  # order met
+
+    def test_list_pages(self):
+        old = library.LIST_PAGE
+        library.LIST_PAGE = 1
+        library.clear_caches()
+        try:
+            _, first = self.api('list', 'moby-dick', 'words', cutoff='0.95')
+            _, third = self.api('list', 'moby-dick', 'words', cutoff='0.95', offset=2)
+        finally:
+            library.LIST_PAGE = old
+            library.clear_caches()
+        self.assertEqual(([e['lemma'] for e in first['entries']], first['total']), (['ishmael'], 3))
+        self.assertEqual([e['lemma'] for e in third['entries']], ['dusk'])
+
+    def test_list_refuses_other_settings(self):
+        for params in ({'cutoff': '0.6'}, {'cutoff': 'x'}, {'offset': 'x'}):
+            self.assertEqual(self.api('list', 'moby-dick', 'words', **params)[0].status_code, 400)
 
     def test_list_senses(self):
         _, data = self.api('list', 'moby-dick', 'senses')
-        self.assertEqual(data[0]['meaning'], 'a band of people')
-        self.assertEqual((data[0]['count'], data[0]['checked'], data[0]['uses']), (1, 1, 1))
+        entry = data['entries'][0]
+        self.assertEqual(entry['meaning'], 'a band of people')
+        self.assertEqual((entry['count'], entry['checked'], entry['uses']), (1, 1, 1))
 
     def test_etag_revalidates(self):
         response, _ = self.api('list', 'moby-dick', 'words')
@@ -404,7 +486,8 @@ class InstallCommandTests(SimpleTestCase):
         with self.assertRaises(CommandError):
             self.run_install(bad)
         # Nothing was left behind or made live.
-        self.assertEqual(os.listdir(os.path.dirname(self.live)), [])
+        self.assertEqual(os.listdir(os.path.join(os.path.dirname(self.live), 'releases')), [])
+        self.assertFalse(os.path.lexists(self.live))
 
     def test_installs_and_switches(self):
         source = os.path.join(self._dir.name, 'library.sqlite')
@@ -414,31 +497,31 @@ class InstallCommandTests(SimpleTestCase):
         except OSError:
             self.skipTest('this machine cannot make symlinks')
         output = self.run_install(source)
-        self.assertIn('(3 books)', output)
+        self.assertIn('(3 works)', output)
         self.assertTrue(os.path.islink(self.live))
         with self.settings(RAREWORDS_LIBRARY=self.live):
-            self.assertEqual(len(library.catalogue()['books']), 3)
+            self.assertIsNotNone(library.find_book('moby-dick')[0])
 
     def make_release(self, name='r1'):
-        from io import StringIO
-
-        from django.core.management import call_command
-        source = os.path.join(self._dir.name, 'library.sqlite')
-        if not os.path.exists(source):
-            build_library(source)
-        out = os.path.join(self._dir.name, 'out')
-        call_command('rarewords_release', source, out, name=name, stdout=StringIO())
-        return os.path.join(out, name)
+        return build_release(self._dir.name, name)
 
     def test_release_folder_is_read_through_its_manifest(self):
         release = self.make_release()
-        manifest = json.loads(open(os.path.join(release, 'manifest.json'), encoding='utf-8').read())
-        self.assertEqual(manifest['name'], 'r1')
-        self.assertEqual(manifest['totals'], {'works': 3})
-        self.assertEqual(len(manifest['files']['library']['sha256']), 64)
         with self.settings(RAREWORDS_LIBRARY=release):
-            self.assertEqual(library.library_path(), os.path.join(os.path.realpath(release), 'library.sqlite'))
-            self.assertEqual(len(library.catalogue()['books']), 3)
+            self.assertEqual(library.library_path(), os.path.realpath(release))
+            self.assertEqual(library.totals()['works_text'], 3)
+            self.assertIsNotNone(library.find_book('moby-dick')[0])
+
+    def test_refuses_a_release_of_another_format(self):
+        from django.core.management import CommandError
+        release = self.make_release()
+        manifest_path = os.path.join(release, 'manifest.json')
+        manifest = json.loads(open(manifest_path, encoding='utf-8').read())
+        manifest['format'] = '1'
+        with open(manifest_path, 'w', encoding='utf-8') as handle:
+            json.dump(manifest, handle)
+        with self.assertRaisesMessage(CommandError, "release format '1'"):
+            self.run_install(release)
 
     def test_refuses_a_release_whose_file_does_not_match(self):
         from django.core.management import CommandError
@@ -468,31 +551,31 @@ class InstallCommandTests(SimpleTestCase):
 
 @unittest.skipUnless(HAVE_RAREWORDS, 'the rarewords package is not installed')
 class ReaderTests(TestCase):
-    """The site opens the library read-only, and refuses one it cannot read."""
+    """The site opens the release read-only, and refuses one it cannot read."""
 
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self._dir.cleanup)
         self.addCleanup(library.clear_caches)
-        self.path = os.path.join(self._dir.name, 'library.sqlite')
-        build_library(self.path)
+        self.path = build_release(self._dir.name)
 
     def snapshot(self):
-        return sorted((name, os.stat(os.path.join(self._dir.name, name)).st_mtime_ns,
-                       os.stat(os.path.join(self._dir.name, name)).st_size) for name in os.listdir(self._dir.name))
+        return sorted((name, os.stat(os.path.join(self.path, name)).st_mtime_ns,
+                       os.stat(os.path.join(self.path, name)).st_size) for name in os.listdir(self.path))
 
     def test_reading_never_writes(self):
         before = self.snapshot()
         with self.settings(RAREWORDS_LIBRARY=self.path):
             for url in (reverse('wordbrowser:index'), reverse('wordbrowser:words'), reverse('wordbrowser:books'),
-                        reverse('wordbrowser:book', args=['moby-dick']), reverse('wordbrowser:word', args=['leviathan'])):
+                        reverse('wordbrowser:book', args=['moby-dick']), reverse('wordbrowser:word', args=['leviathan']),
+                        reverse('wordbrowser:api_list', args=['moby-dick', 'words'])):
                 self.assertEqual(self.client.get(url).status_code, 200, url)
             with library.open_store() as store:
                 with self.assertRaises(Exception):
                     store.db.execute("INSERT INTO meta VALUES ('x', 'y')")
-        self.assertEqual(self.snapshot(), before)  # no journal, no change to the file
+        self.assertEqual(self.snapshot(), before)  # no journal, no change to any file
 
-    def test_one_connection_per_thread(self):
+    def test_one_reader_per_thread(self):
         with self.settings(RAREWORDS_LIBRARY=self.path):
             with library.open_store() as first:
                 pass
@@ -500,26 +583,21 @@ class ReaderTests(TestCase):
                 self.assertIs(first, second)
                 second.db.execute('SELECT 1')  # still open after the first request ended
 
-    def test_refuses_a_newer_format(self):
-        import sqlite3
-        db = sqlite3.connect(self.path)
-        with db:
-            db.execute("INSERT OR REPLACE INTO meta VALUES ('format_version', '99')")
-        db.close()
+    def test_refuses_another_format(self):
+        manifest_path = os.path.join(self.path, 'manifest.json')
+        manifest = json.loads(open(manifest_path, encoding='utf-8').read())
+        manifest['format'] = '99'
+        with open(manifest_path, 'w', encoding='utf-8') as handle:
+            json.dump(manifest, handle)
         with self.settings(RAREWORDS_LIBRARY=self.path):
-            with self.assertRaisesMessage(library.Unavailable, 'format 99'):
-                library.catalogue()
+            with self.assertRaisesMessage(library.Unavailable, "'99'"):
+                library.totals()
             self.assertEqual(self.client.get(reverse('wordbrowser:index')).status_code, 503)
 
-    def test_refuses_a_library_missing_what_the_site_reads(self):
-        import sqlite3
-        db = sqlite3.connect(self.path)
-        with db:
-            db.execute('ALTER TABLE books DROP COLUMN same_as')
-        db.close()
-        with self.settings(RAREWORDS_LIBRARY=self.path):
-            with self.assertRaisesMessage(library.Unavailable, 'same_as'):
-                library.catalogue()
+    def test_refuses_a_plain_library_file(self):
+        with self.settings(RAREWORDS_LIBRARY=os.path.join(self._dir.name, 'library.sqlite')):
+            with self.assertRaises(library.Unavailable):
+                library.totals()
 
 
 @unittest.skipUnless(HAVE_RAREWORDS, 'the rarewords package is not installed')
@@ -531,8 +609,7 @@ class BenchCommandTests(TestCase):
         directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(directory.cleanup)
         self.addCleanup(library.clear_caches)
-        path = os.path.join(directory.name, 'library.sqlite')
-        build_library(path)
+        path = build_release(directory.name)
         out = StringIO()
         call_command('rarewords_bench', path, runs=1, stdout=out)
         text = out.getvalue()

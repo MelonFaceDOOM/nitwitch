@@ -2723,8 +2723,8 @@ div.article-center {
 .wp-plot .wp-rule { stroke: var(--rule); }
 .wp-plot .wp-bar { fill: var(--muted); fill-opacity: .45; }
 .wp-plot .wp-hatch-line { stroke: var(--muted); stroke-opacity: .35; stroke-width: 2; }
-.wp-plot .wp-dot { fill: var(--c); fill-opacity: .55; stroke: var(--c); stroke-width: 1.2; }
-.wp-plot a:hover .wp-dot, .wp-plot a:focus .wp-dot { fill-opacity: .9; }
+.wp-plot .wp-dots circle { fill: var(--c); fill-opacity: .55; stroke: var(--c); stroke-width: 1.2; }
+.wp-plot .wp-dots a:hover circle, .wp-plot .wp-dots a:focus circle { fill-opacity: .9; }
 .wp-plot .wp-tick { stroke: var(--ink); }
 .wp-plot .wp-ax { font: 12px var(--sans); fill: var(--muted); }
 

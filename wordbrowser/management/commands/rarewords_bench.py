@@ -61,21 +61,22 @@ class Command(BaseCommand):
     def find_cases(self):
         """The heaviest and the ordinary of each kind, found once and untimed."""
         with library.open_store() as store:
-            db = store.db
-            biggest = db.execute(
-                'SELECT b.slug FROM book_words w JOIN books b ON b.id = w.book_id'
-                ' WHERE b.same_as IS NULL AND w.bucket = 0 GROUP BY w.book_id ORDER BY COUNT(*) DESC LIMIT 1'
+            big_id = store.db.execute(
+                'SELECT c.book_id FROM book_counts c JOIN books b ON b.id = c.book_id'
+                ' WHERE c.list = 0 AND b.work_id = b.id ORDER BY c.entries DESC LIMIT 1'
             ).fetchone()[0]
+            slug = store.db.execute('SELECT slug FROM books WHERE id = ?', (big_id,)).fetchone()[0]
             total, top = store.word_index('', ('words',), 'books', 1)
             _, middle = store.word_index('', ('words',), 'books', 1, total // 2)
-        cat = library.catalogue()
-        big = cat['by_slug'][biggest]
-        books = len(cat['books'])
-        word_pages = max((total + browse.PAGE - 1) // browse.PAGE, 1)
-        book_pages = max((books + browse.PAGE - 1) // browse.PAGE, 1)
+            first = store.words(slug, 'words', order='reading', limit=1, occurrences=False)[0]['lemma']
+            big = library.book_record(store.book(slug))
+            lemmas = [row['lemma'] for row in store.words(slug, 'words', order='reading', limit=library.FIRST_BATCH,
+                                                          occurrences=False)]
+        figures = library.totals()
+        books = figures['works_text'] + figures['works_counts']
+        word_pages = min(max((total + browse.PAGE - 1) // browse.PAGE, 1), browse.MAX_PAGES)
+        book_pages = min(max((books + browse.PAGE - 1) // browse.PAGE, 1), browse.MAX_PAGES)
         common, ordinary = top[0]['lemma'], middle[0]['lemma']
-        with library.open_store() as store:
-            first = store.words(big['slug'], 'words')[0]['lemma']
         page = wordpage._build(library.version(), common)
         group = page['rare']['groups'][0]
         row = group['rows'][0]
@@ -84,7 +85,7 @@ class Command(BaseCommand):
             ('landing', reverse('wordbrowser:index')),
             ('words: default', reverse('wordbrowser:words')),
             ('words: rarest', reverse('wordbrowser:words') + '?sort=rarest'),
-            ('words: last page', reverse('wordbrowser:words') + f'?page={word_pages}'),
+            ('words: last page (or 200)', reverse('wordbrowser:words') + f'?page={word_pages}'),
             ('words: one letter', reverse('wordbrowser:words') + '?q=s'),
             ('words: prefix', reverse('wordbrowser:words') + '?q=pre'),
             ('words: phrases', reverse('wordbrowser:words') + '?list=phrases'),
@@ -92,17 +93,21 @@ class Command(BaseCommand):
             ('books: default', reverse('wordbrowser:books')),
             ('books: search', reverse('wordbrowser:books') + '?q=the'),
             ('books: by year', reverse('wordbrowser:books') + '?sort=year'),
-            ('books: last page', reverse('wordbrowser:books') + f'?page={book_pages}'),
+            ('books: last page (or 200)', reverse('wordbrowser:books') + f'?page={book_pages}'),
             (f'book: biggest ({big["key"]})', reverse('wordbrowser:book', args=[big['key']])),
             (f'word: most books ({common})', reverse('wordbrowser:word', args=[common])),
             (f'word: middling ({ordinary})', reverse('wordbrowser:word', args=[ordinary])),
+            (f'word: books by year, last page (or 200) ({common})',
+             reverse('wordbrowser:word', args=[common]) + f'?sort=year&page={max((page["rare"]["books"] + 49) // 50, 1)}'),
         ]
         calls = [
-            ('api list: biggest book', lambda: library.list_json(big['slug'], 'words')),
-            ('api first uses: 60 entries', lambda: library.first_uses(
-                big['slug'], 'words', [e['lemma'] for e in json_list(big['slug'])][:library.FIRST_BATCH])),
+            ('api list: biggest book, page 1', lambda: library.list_page(big['slug'], 'words')),
+            ('api list: biggest book, page 20', lambda: library.list_page(big['slug'], 'words', None,
+                                                                          19 * library.LIST_PAGE)),
+            ('api first uses: 60 entries', lambda: library.first_uses(big['slug'], 'words', lemmas)),
             ('api uses: one entry', lambda: library.uses(big['slug'], 'words', first, 0)),
             ('api word uses', lambda: wordpage.uses(common, group['key'], row['key'], 0, wordpage.SENTENCES)),
+            ('api word rows: next 50 of a meaning', lambda: wordpage.rows(common, group['key'], wordpage.BOOKS_SHOWN)),
             ('api suggest words', lambda: browse.suggest_words('pre')),
             ('api suggest books', lambda: browse.suggest_books('the')),
         ]
@@ -164,11 +169,6 @@ class Command(BaseCommand):
         self.stdout.write(self.style.ERROR(f'{over} case(s) over budget') if over
                           else self.style.SUCCESS('Every case is within budget.'))
         return over
-
-
-def json_list(slug):
-    import json
-    return json.loads(library.list_json(slug, 'words'))
 
 
 def _p95(values):

@@ -7,7 +7,7 @@
   <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">&lsaquo; Rare words</a></p>
   <header class="mn-header">
     <h1>Books</h1>
-    <p class="mn-subhead">{{ found.library_total }} book{{ found.library_total|pluralize }} in the library.</p>
+    <p class="mn-subhead">{{ found.library_total_fmt }} book{{ found.library_total|pluralize }} in the library.</p>
   </header>
 </section>
 
@@ -35,7 +35,7 @@
         <a class="rw-row-title" href="{% url 'wordbrowser:book' row.key %}">{{ row.title }}</a>
         <span class="rw-row-n">{{ row.words }} rare word{{ row.words|pluralize }} &middot; {{ row.phrases }} phrase{{ row.phrases|pluralize }} &middot; {{ row.senses }} old meaning{{ row.senses|pluralize }}</span>
       </p>
-      <p class="rw-row-by">{{ row.author }}{% if row.author and row.year %}, {% endif %}{{ row.year|default_if_none:"" }}</p>
+      <p class="rw-row-by">{{ row.author }}{% if row.author and row.year %}, {% endif %}{% if row.year %}{% if row.approximate %}c. {% endif %}{{ row.year }}{% endif %}</p>
     </article>
     {% endfor %}
   </div>

@@ -1,10 +1,12 @@
-// Rare words browser: one book's lists. Data comes from /rarewords/api/...;
-// everything is built with DOM calls (no innerHTML), since it is book text.
+// Rare words browser: one book's lists. Data comes from /rarewords/api/...,
+// one page of a list at a time, already filtered by the rarity setting and in
+// reading order; everything is built with DOM calls (no innerHTML), since it
+// is book text.
 (function () {
   'use strict';
 
   const cfg = JSON.parse(document.getElementById('rw-config').textContent);
-  const PAGE = 50;
+  const PAGE = cfg.page;
   const CUTOFF_KEY = 'rarewords.cutoff.v1';
   const WHAT = {
     words: ['rare word', 'rare words'], phrases: ['phrase', 'phrases'], senses: ['old meaning', 'old meanings'],
@@ -21,12 +23,12 @@
   };
 
   // ------------------------------------------------------------ state
-  const lists = {};          // name -> entries (as served)
+  const pages = {};          // 'name|cutoff' -> {entries: [...], total: n or null, loading}
   const firstUses = {};      // name -> {lemma: use|null}
   let current = null;
-  let shown = [];            // entries of the current list after filtering
-  let rendered = 0;
+  let rendered = 0;          // entries of the current list on the page
   let cutoff = parseFloat(localStorage.getItem(CUTOFF_KEY)) || cfg.cutoff;
+  if (!cfg.presets.some((p) => p.value === cutoff)) cutoff = cfg.cutoff;  // a setting no longer offered
 
   function api(kind, name, params) {
     const url = new URL(cfg.urls[kind].replace('NAME', name), location.origin);
@@ -169,31 +171,63 @@
     });
   }
 
+  // The loaded pages of a list at the current setting (unscored lists ignore it).
+  function keyOf(name) { return name + '|' + (cfg.scored.includes(name) ? cutoff : 'all'); }
+  function state() {
+    const key = keyOf(current);
+    return pages[key] || (pages[key] = { entries: [], total: null, loading: false });
+  }
+
+  function load() {
+    const name = current;
+    const key = keyOf(name);
+    const st = state();
+    if (st.loading || (st.total !== null && st.entries.length >= st.total)) return;
+    st.loading = true;
+    const params = [['offset', st.entries.length]];
+    if (cfg.scored.includes(name)) params.push(['cutoff', cutoff]);
+    api('list', name, params).then((data) => {
+      st.loading = false;
+      st.total = data.total;
+      st.entries.push(...data.entries);
+      if (keyOf(current) === key) renderMore();
+    }).catch((err) => {
+      st.loading = false;
+      if (keyOf(current) === key) els.status.textContent = err.message;
+    });
+  }
+
+  // Shows the next entries already loaded, or asks for the next page.
   function renderMore() {
-    const batch = shown.slice(rendered, rendered + PAGE);
-    const frag = document.createDocumentFragment();
-    batch.forEach((entry) => frag.append(entryNode(current, entry)));
-    els.entries.append(frag);
-    rendered += batch.length;
-    fillFirstUses(current, batch);
+    const st = state();
+    if (rendered < st.entries.length) {
+      const batch = st.entries.slice(rendered, rendered + PAGE);
+      const frag = document.createDocumentFragment();
+      batch.forEach((entry) => frag.append(entryNode(current, entry)));
+      els.entries.append(frag);
+      rendered += batch.length;
+      fillFirstUses(current, batch);
+    } else if (st.total === null || st.entries.length < st.total) {
+      load();
+    }
+    if (st.total === 0 && !els.entries.firstChild) {
+      els.entries.append(el('p', 'rw-meta', 'Nothing in this list at this setting.'));
+    }
     updateStatus();
   }
 
-  // ------------------------------------------------------------ filtering
-  function filtered(name) {
-    const scored = cfg.scored.includes(name);
-    return (lists[name] || []).filter((e) =>
-      !(scored && e.known !== null && e.known > cutoff + 1e-9));
-  }
-
   function updateStatus() {
+    const st = state();
     els.status.textContent = '';
-    if (!lists[current]) return;
-    const total = shown.length;
+    if (st.total === null) {
+      els.status.textContent = 'Loading…';
+      els.more.hidden = true;
+      return;
+    }
     const what = WHAT[current] || ['entry', 'entries'];
-    const many = plural(total, what[0], what[1]);
-    els.status.append(rendered < total ? Math.min(rendered, total) + ' of ' + many : many);
-    els.more.hidden = rendered >= total;
+    const many = plural(st.total, what[0], what[1]);
+    els.status.append(rendered < st.total ? rendered + ' of ' + many : many);
+    els.more.hidden = rendered >= st.total;
   }
 
   // Every tab shows how many entries it holds at the current setting.
@@ -207,12 +241,8 @@
   }
 
   function draw() {
-    shown = filtered(current);
     rendered = 0;
     els.entries.textContent = '';
-    if (!shown.length) {
-      els.entries.append(el('p', 'rw-meta', 'Nothing in this list at this setting.'));
-    }
     renderMore();
   }
 
@@ -232,14 +262,7 @@
     els.about.textContent = tab ? tab.dataset.about : '';
     els.rarity.hidden = !cfg.scored.includes(name);
     history.replaceState(null, '', name === 'words' ? location.pathname : '#' + name);
-    if (lists[name]) { draw(); return; }
-    els.entries.textContent = '';
-    els.more.hidden = true;
-    els.status.textContent = 'Loading…';
-    api('list', name).then((entries) => {
-      lists[name] = entries;
-      if (current === name) draw();
-    }).catch((err) => { if (current === name) els.status.textContent = err.message; });
+    draw();
   }
 
   els.tabs.forEach((t) => t.addEventListener('click', () => select(t.dataset.list)));

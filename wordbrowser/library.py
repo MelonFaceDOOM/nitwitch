@@ -1,17 +1,17 @@
-"""Read access to the rarewords library, built offline.
+"""Read access to the rarewords library: a release folder, built offline.
 
-The site never writes to the library. ``RAREWORDS_LIBRARY`` names either one
-SQLite file or a release folder: a folder holding the library's files and a
-``manifest.json`` that names them with their checksums. Either way a release
-never changes once installed; a new one is installed beside it and the
-setting's symlink is switched (see the ``rarewords_install`` command). So
-everything read from it can be cached until it is replaced: ``version()``
-changes with the release, and every cache below is keyed on it.
+``RAREWORDS_LIBRARY`` names a release (``rarewords.release``): a folder
+holding ``manifest.json``, an index file, and the books' text in parts. The
+site never writes to it, and a release never changes once installed: a new
+one is installed beside it and the setting's symlink is switched (see the
+``rarewords_install`` command). So everything read from it can be cached
+until it is replaced: ``version()`` changes with the release, and every
+cache below is keyed on it.
 
-Each worker thread keeps one read-only connection per release, opened with
-``mode=ro`` (and ``immutable=1`` outside development, where the file can be
-rebuilt under a running server). Opening never writes, even to bring an
-older library's tables up to date: that happens once, at install.
+The package's ``Reader`` does the reading: it opens every file read-only and
+immutable, checks the format, and answers from tables added up when the
+release was made, a page at a time. Each worker thread keeps one Reader per
+release. Nothing here reads the whole library.
 
 The ``rarewords`` package is imported lazily, so the rest of the site keeps
 working on a machine where it, or the library, is missing: every call here
@@ -25,53 +25,42 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import threading
 from contextlib import contextmanager
-from pathlib import Path
 
 from django.conf import settings
-from django.utils.text import slugify
 
 # The lists a book page shows, in tab order. ("names" exists too: left out.)
 LISTS = ('words', 'phrases', 'senses', 'derived', 'capitalised', 'unknown')
 # Lists filtered by the rarity control. "unknown" mostly has no score.
 SCORED = ('words', 'phrases', 'derived', 'capitalised')
 # The rarity control's settings, and where it starts: words known by at most
-# this share of people. Entries with no score are always shown.
+# this share of people. Entries with no score are always shown. The release
+# counts each list at each of these (book_counts' at_50 ... at_95).
 CUTOFFS = (0.5, 0.7, 0.85, 0.95)
 DEFAULT_CUTOFF = 0.85
 # Sentences per request when reading an entry's other uses.
 PAGE_SIZE = 10
 # Entries whose first sentence one request may ask for.
 FIRST_BATCH = 60
+# Entries in one page of a book's list.
+LIST_PAGE = 50
+# Book records kept per worker (a book page and its API calls ask for the same one).
+BOOKS_CACHED = 2048
 
 # Stored text has had Project Gutenberg's name removed, but some transcribers'
 # notes still carry it; the name is a trademark and must not appear beside
 # the text. Sentences that mention it are dropped at display time.
 _TRADEMARK = re.compile(r'gutenberg', re.IGNORECASE)
-# Book addresses the site's own pages use.
-RESERVED_KEYS = frozenset({'api', 'books', 'credits', 'word', 'words'})
+# Book addresses the site's own pages use (the release never gives them to a book).
+RESERVED_KEYS = frozenset({'api', 'books', 'credits', 'word', 'words', 'search', 'about', 'sitemap', 'random',
+                           'today', 'book', 'static', 'admin'})
 # Where a long title's subtitle starts.
 _SUBTITLE = re.compile(r'\s*(?:;|\s/\s|\s:\s|:\s)\s*')
 
-# The library formats this site can read: meta.format_version, when the
-# library states one (libraries before it was introduced state none).
-FORMATS = frozenset({'1'})
-# What this site reads, by table. A library missing any of it is refused
-# with a clear message instead of failing inside a page.
-REQUIRED = {
-    'books': {'id', 'slug', 'source', 'title', 'author', 'rights', 'stats', 'year', 'text_year', 'same_as'},
-    'lemmas': {'id', 'lemma', 'gloss', 'labels'},
-    'book_words': {'book_id', 'lemma_id', 'bucket', 'count', 'known', 'forms', 'occurrences', 'definition',
-                   'meanings'},
-    'book_senses': {'book_id', 'word', 'meaning', 'count', 'uses', 'checked', 'occurrences', 'by_meaning'},
-    'word_forms': {'form', 'lemma_id'},
-    'sections': {'book_id', 'idx', 'title', 'body'},
-}
+# The release formats this site reads.
+FORMATS = frozenset({'2'})
 MANIFEST = 'manifest.json'
-# Read-only file mapping: the OS keeps the hot pages of the library in memory.
-MMAP_BYTES = 1 << 30
 
 
 class Unavailable(Exception):
@@ -80,133 +69,55 @@ class Unavailable(Exception):
 
 # ---------------------------------------------------------------- releases
 
-@functools.lru_cache(maxsize=8)
-def _manifest(folder: str, stamp: int) -> dict:
-    try:
-        with open(os.path.join(folder, MANIFEST), encoding='utf-8') as handle:
-            manifest = json.load(handle)
-        manifest['files']['library']['path']  # noqa: B018 - must be there
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise Unavailable(f'{folder} has no readable {MANIFEST}: {error}') from error
-    return manifest
-
-
-def manifest_of(folder: str) -> dict:
-    """The manifest of a release folder, read once per change to it."""
-    try:
-        stamp = os.stat(os.path.join(folder, MANIFEST)).st_mtime_ns
-    except OSError as error:
-        raise Unavailable(f'no {MANIFEST} in {folder}') from error
-    return _manifest(folder, stamp)
-
-
 def library_path() -> str:
-    """The library's SQLite file, through the release folder if there is one."""
-    configured = settings.RAREWORDS_LIBRARY
-    real = os.path.realpath(configured)
-    if os.path.isdir(real):
-        return os.path.join(real, manifest_of(real)['files']['library']['path'])
-    return configured
+    """The live release folder, symlinks resolved."""
+    return os.path.realpath(settings.RAREWORDS_LIBRARY)
 
 
 def version() -> str:
-    """Changes whenever the library is replaced (also through a symlink)."""
-    path = library_path()
+    """Changes whenever the release is replaced (also through a symlink)."""
+    folder = library_path()
     try:
-        real = os.path.realpath(path)
-        st = os.stat(real)
+        st = os.stat(os.path.join(folder, MANIFEST))
     except OSError as error:
-        raise Unavailable(f'no library at {path}') from error
-    return hashlib.sha1(f'{real}|{st.st_mtime_ns}|{st.st_size}'.encode()).hexdigest()[:16]
+        raise Unavailable(f'no release at {settings.RAREWORDS_LIBRARY}') from error
+    return hashlib.sha1(f'{folder}|{st.st_mtime_ns}|{st.st_size}'.encode()).hexdigest()[:16]
 
 
-# ---------------------------------------------------------------- reading
-
-def check_format(db: sqlite3.Connection) -> None:
-    """Refuse a library this site cannot read. Raises Unavailable."""
+def open_reader(folder: str):
+    """A Reader on a release folder. Raises Unavailable."""
     try:
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if 'meta' in tables:
-            row = db.execute("SELECT value FROM meta WHERE key = 'format_version'").fetchone()
-            if row and row[0] not in FORMATS:
-                raise Unavailable(f'library format {row[0]} is newer than this site reads ({", ".join(sorted(FORMATS))})')
-        for table, columns in REQUIRED.items():
-            if table not in tables:
-                raise Unavailable(f'the library has no {table} table')
-            have = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
-            missing = columns - have
-            if missing:
-                raise Unavailable(f'the library\'s {table} table lacks {", ".join(sorted(missing))}')
-    except sqlite3.DatabaseError as error:
-        raise Unavailable(f'not a library: {error}') from error
-
-
-def connect(path: str, immutable: bool) -> sqlite3.Connection:
-    """A read-only connection that never writes to the file, not even a journal."""
-    uri = Path(os.path.realpath(path)).as_uri() + '?mode=ro' + ('&immutable=1' if immutable else '')
+        from rarewords.reader import Reader, WrongFormat
+    except ImportError as error:
+        raise Unavailable('the rarewords package is not installed, or is too old to read releases') from error
     try:
-        db = sqlite3.connect(uri, uri=True)
-        db.row_factory = sqlite3.Row
-        db.execute('PRAGMA query_only = ON')
-        db.execute(f'PRAGMA mmap_size = {MMAP_BYTES}')
-    except sqlite3.Error as error:
-        raise Unavailable(f'cannot open {path}: {error}') from error
-    return db
-
-
-def _immutable() -> bool:
-    return getattr(settings, 'RAREWORDS_IMMUTABLE', not settings.DEBUG)
+        return Reader(folder)
+    except (WrongFormat, OSError, ValueError, KeyError, TypeError) as error:
+        raise Unavailable(f'cannot read the release at {folder}: {error}') from error
+    except Exception as error:  # sqlite3 errors, without importing sqlite3 here
+        if type(error).__module__ == 'sqlite3':
+            raise Unavailable(f'cannot read the release at {folder}: {error}') from error
+        raise
 
 
 _local = threading.local()
 
 
-def _reader_class():
-    try:
-        from rarewords.store import Store
-    except ImportError as error:
-        raise Unavailable('the rarewords package is not installed') from error
-
-    class Reader(Store):
-        """The package's queries over a read-only connection that outlives a request.
-
-        Store's own constructor opens the file for writing and adds missing
-        columns; this one only takes a connection."""
-
-        def __init__(self, path: str, db: sqlite3.Connection):  # noqa: super().__init__ deliberately not called
-            self.path = Path(path)
-            self.db = db
-            self._sections = {}
-
-        def close(self) -> None:
-            pass  # kept for the next request; replaced when the release changes
-
-    return Reader
-
-
 def close() -> None:
-    """Drop this thread's connection (tests, and the benchmark's cold runs)."""
+    """Drop this thread's Reader (tests, and the benchmark's cold runs)."""
     reader = getattr(_local, 'reader', None)
     if reader is not None:
-        reader.db.close()
+        reader.close()
     _local.reader = _local.version = None
 
 
 @contextmanager
 def open_store():
-    """The package's Store queries over this thread's read-only connection."""
-    Reader = _reader_class()
-    ver = version()  # raises Unavailable if the library is gone
+    """This thread's Reader on the live release, kept between requests."""
+    ver = version()  # raises Unavailable if the release is gone
     if getattr(_local, 'reader', None) is None or _local.version != ver:
         close()
-        path = library_path()
-        db = connect(path, _immutable())
-        try:
-            check_format(db)
-        except Unavailable:
-            db.close()
-            raise
-        _local.reader, _local.version = Reader(path, db), ver
+        _local.reader, _local.version = open_reader(library_path()), ver
     yield _local.reader
 
 
@@ -218,6 +129,17 @@ def clear_caches() -> None:
             if callable(getattr(value, 'cache_clear', None)):
                 value.cache_clear()
     close()
+
+
+@functools.lru_cache(maxsize=4)
+def _totals(ver: str) -> dict:
+    with open_store() as store:
+        return store.totals()
+
+
+def totals() -> dict:
+    """The library's figures, added up when the release was made."""
+    return _totals(version())
 
 
 # ---------------------------------------------------------------- catalogue
@@ -244,91 +166,57 @@ def rights_line(book: dict) -> str:
     return book['rights'] or ''
 
 
-def _url_key(text: str, limit: int = 60) -> str:
-    key = slugify(text)
-    if len(key) > limit:
-        key = key[:limit].rsplit('-', 1)[0]
-    return key or 'book'
+def year_of(book: dict) -> int | None:
+    """The year a reader sees: of the English text where that differs, else of the work."""
+    year = book.get('text_year') or book.get('year')
+    return year if year and year < 9999 else None
 
 
-@functools.lru_cache(maxsize=4)
-def _catalogue(ver: str) -> dict:
+def book_record(book: dict, counts: dict | None = None) -> dict:
+    """What the pages show of a book (a Reader row), with its list counts when given."""
+    title, subtitle = split_title(book['title'])
+    record = {
+        'slug': book['slug'],
+        'key': book['key'],
+        'kind': book.get('kind') or 'text',
+        'title': title,
+        'subtitle': subtitle,
+        'full_title': book['title'],
+        'author': book['author'] or '',
+        'year': year_of(book),
+        'approximate': book.get('year_from') == 'author',
+        'source': book['source'],
+        'rights': rights_line(book),
+        'htid': book.get('htid'),
+    }
+    if counts is not None:
+        record['counts'] = {name: entry['entries'] for name, entry in counts.items()}
+        record['by_cutoff'] = {
+            name: {cutoff: counts.get(name, {}).get(f'at_{round(cutoff * 100)}', 0) for cutoff in CUTOFFS}
+            for name in SCORED
+        }
+    return record
+
+
+@functools.lru_cache(maxsize=BOOKS_CACHED)
+def _find_book(ver: str, key: str) -> tuple[dict | None, bool]:
     with open_store() as store:
-        books = store.books()
-        counts = store.counts()
-        # How many entries a reader sees at each rarity setting (unscored
-        # entries always show), so every count on the site agrees with the list.
-        sums = ', '.join('SUM(known IS NULL OR known <= ?)' for _ in CUTOFFS)
-        by_cutoff = {}
-        for book_id, bucket, *ns in store.db.execute(
-            f'SELECT book_id, bucket, {sums} FROM book_words GROUP BY book_id, bucket', CUTOFFS,
-        ):
-            by_cutoff[(book_id, bucket)] = dict(zip(CUTOFFS, ns))
-    from rarewords.store import BUCKETS
-
-    def shown(book_id, name):
-        return by_cutoff.get((book_id, BUCKETS.index(name)), dict.fromkeys(CUTOFFS, 0))
-
-    visible = []
-    for book in books:
-        if book['same_as']:
-            continue  # a second copy of a work already listed
-        title, subtitle = split_title(book['title'])
-        surname = (book['author'] or '').split()[-1:] or ['']
-        visible.append({
-            'slug': book['slug'],
-            'title': title,
-            'subtitle': subtitle,
-            'full_title': book['title'],
-            'author': book['author'] or '',
-            'surname': surname[0],
-            'year': book['text_year'] or book['year'],
-            'source': book['source'],
-            'rights': rights_line(book),
-            'tokens': book['stats'].get('tokens', 0),
-            'counts': counts.get(book['slug'], {}),
-            'by_cutoff': {name: shown(book['id'], name) for name in SCORED},
-            'at_default': {name: shown(book['id'], name)[DEFAULT_CUTOFF] for name in ('words', 'phrases')},
-        })
-
-    # Readable addresses: the short title, then the author if two books share
-    # it, then the internal name as a last resort. Internal names still work.
-    by_title: dict[str, list[dict]] = {}
-    for book in visible:
-        by_title.setdefault(_url_key(book['title']), []).append(book)
-    for key, group in by_title.items():
-        for book in group:
-            alone = len(group) == 1 and key not in RESERVED_KEYS
-            book['key'] = key if alone else _url_key(f"{book['title']} {book['surname']}")
-    seen: dict[str, int] = {}
-    for book in visible:
-        seen[book['key']] = seen.get(book['key'], 0) + 1
-    for book in visible:
-        if seen[book['key']] > 1 or book['key'] in RESERVED_KEYS:
-            book['key'] = f"{book['key']}-{book['slug'].lower()}"
-
-    visible.sort(key=lambda b: (b['title'].lower().removeprefix('the ').removeprefix('a '), b['slug']))
-    by_key = {book['key']: book for book in visible}
-    by_slug = {book['slug']: book for book in visible}
-    # A hidden copy's internal name leads to the copy that is listed.
-    for book in books:
-        if book['same_as'] and book['same_as'] in by_slug:
-            by_slug.setdefault(book['slug'], by_slug[book['same_as']])
-    return {'books': visible, 'by_key': by_key, 'by_slug': by_slug}
-
-
-def catalogue() -> dict:
-    return _catalogue(version())
+        book = store.book_by_key(key)
+        canonical = book is not None
+        if book is None:
+            book = store.book(key)  # an internal name still finds its book
+        if book is not None and book['work_id'] != book['id']:
+            # A second copy of a work: its address leads to the copy that stands for the work.
+            row = store.db.execute('SELECT * FROM books WHERE id = ?', (book['work_id'],)).fetchone()
+            book, canonical = (store._book(row), False) if row else (book, canonical)
+        if book is None:
+            return None, False
+        return book_record(book, store.book_counts(book['slug'])), canonical
 
 
 def find_book(key: str) -> tuple[dict | None, bool]:
-    """(book, is_canonical_address) for a readable key or an internal slug."""
-    cat = catalogue()
-    if key in cat['by_key']:
-        return cat['by_key'][key], True
-    if key in cat['by_slug']:
-        return cat['by_slug'][key], False
-    return None, False
+    """(book, is_canonical_address) for a readable key, a copy's key or an internal slug."""
+    return _find_book(version(), key)
 
 
 # -------------------------------------------------------------------- lists
@@ -348,8 +236,10 @@ def _definition(word: dict) -> dict | None:
 
 
 def _first(entry: dict) -> list[int] | None:
-    places = entry['occurrences']
-    return [places[0]['section'], places[0]['para'], places[0]['start']] if places else None
+    first = entry.get('first')
+    if first is None and entry.get('occurrences'):
+        first = entry['occurrences'][0]
+    return [first['section'], first['para'], first['start']] if first else None
 
 
 def _word_entry(word: dict, name: str) -> dict:
@@ -362,7 +252,7 @@ def _word_entry(word: dict, name: str) -> dict:
         'labels': word['labels'] or [],
         'built_from': word.get('built_from'),
         'definition': _definition(word),
-        'places': len(word['occurrences']),
+        'places': word['places'] if word.get('places') is not None else len(word['occurrences'] or ()),
         'first': _first(word),
     }
 
@@ -381,25 +271,41 @@ def _sense_entry(sense: dict) -> dict:
     }
 
 
-@functools.lru_cache(maxsize=24)
-def _list_json(ver: str, slug: str, name: str) -> bytes:
+def _reading_order(entry: dict) -> tuple:
+    return (entry['first'] is None, entry['first'] or [0, 0, 0], entry['lemma'])
+
+
+@functools.lru_cache(maxsize=512)
+def _list_page(ver: str, slug: str, name: str, cutoff: float | None, offset: int) -> bytes:
     with open_store() as store:
+        counts = store.book_counts(slug).get(name, {})
         if name == 'senses':
-            entries = [_sense_entry(sense) for sense in store.senses(slug)]
+            # Old meanings: a few dozen per seed book at most, so sorted here.
+            entries = sorted((_sense_entry(sense) for sense in store.senses(slug)), key=_reading_order)
+            total, entries = len(entries), entries[offset:offset + LIST_PAGE]
         else:
-            entries = [_word_entry(word, name) for word in store.words(slug, name)]
-    if name == 'unknown':
-        entries.sort(key=lambda e: (-e['count'], e['lemma']))
-    else:
-        # The order a reader meets them in.
-        entries.sort(key=lambda e: (e['first'] is None, e['first'] or [0, 0, 0], e['lemma']))
-    return json.dumps(entries, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            scored = name in SCORED
+            total = counts.get(f'at_{round(cutoff * 100)}' if scored else 'entries', 0)
+            rows = store.words(slug, name, max_known=cutoff if scored else None, unscored=True,
+                               order='rarity' if name == 'unknown' else 'reading',
+                               limit=LIST_PAGE, offset=offset, occurrences=False)
+            entries = [_word_entry(word, name) for word in rows]
+    body = {'total': total, 'offset': offset, 'size': LIST_PAGE, 'entries': entries}
+    return json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 
 
-def list_json(slug: str, name: str) -> bytes:
+def list_page(slug: str, name: str, cutoff: float | None = None, offset: int = 0) -> bytes:
+    """One page of a book's list, as JSON: in reading order (unknown words: most used first), and
+    for a scored list only the entries known by at most ``cutoff`` (unscored ones always)."""
     if name not in LISTS:
         raise KeyError(name)
-    return _list_json(version(), slug, name)
+    if name in SCORED:
+        cutoff = DEFAULT_CUTOFF if cutoff is None else cutoff
+        if cutoff not in CUTOFFS:
+            raise ValueError(f'cutoff is one of {CUTOFFS}')
+    else:
+        cutoff = None
+    return _list_page(version(), slug, name, cutoff, max(int(offset), 0))
 
 
 # ---------------------------------------------------------------- sentences

@@ -1,7 +1,7 @@
 {% if pager.prev or pager.next %}
 <nav class="rw-pager" aria-label="Pages">
   {% if pager.prev %}<a href="{{ pager.prev }}" rel="prev">&larr; Previous</a>{% else %}<span></span>{% endif %}
-  <span class="rw-meta">Page {{ found.page }} of {{ found.pages }}</span>
+  <span class="rw-meta">Page {{ found.page }} of {{ found.pages }}{% if found.more_pages %} (search to see further){% endif %}</span>
   {% if pager.next %}<a href="{{ pager.next }}" rel="next">Next &rarr;</a>{% else %}<span></span>{% endif %}
 </nav>
 {% endif %}

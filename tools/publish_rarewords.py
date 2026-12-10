@@ -317,7 +317,7 @@ class Publish:
         # changed (--force-reinstall); the second call adds any new dependency.
         s.change(f'{py} -m pip install --quiet --force-reinstall --no-deps {q(s.path(a.clone))}'
                  f' && {py} -m pip install --quiet {q(s.path(a.clone))}')
-        s.change(f'{py} -c "import rarewords.store"')
+        s.change(f'{py} -c "import rarewords.reader"')
         s.change(reload_command(a.service))
         # Written last: if anything above failed, a re-run does it all again.
         s.change(f'printf "%s\\n" {target} > {stamp}', stream=False)
@@ -374,12 +374,8 @@ class Publish:
         if not after or after == (before or '').strip():
             raise Failed(f'{a.library} still points at {after or "nothing"}; the install did not switch it')
         self.out(f'    live: {a.library} -> {posixpath.basename(after)}')
-        if self.live_sha() == self.sha:
-            self.out('    live library matches the local file')
-        else:
-            # rarewords_install opens the file with the installed package,
-            # which brings an older library's tables up to date in place.
-            self.out('    note: the live file differs from the upload (the install updated its tables)')
+        # rarewords_install makes the uploaded file into a release folder
+        # (releases/<name>/), which is what the symlink now points at.
         s.change(f'rm -f {q(staged)}', stream=False)
 
 

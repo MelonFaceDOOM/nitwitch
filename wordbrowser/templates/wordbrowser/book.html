@@ -13,7 +13,7 @@
   <header class="mn-header">
     <h1>{{ book.title }}</h1>
     {% if book.subtitle %}<p class="mn-subhead">{{ book.subtitle }}</p>{% endif %}
-    <p class="mn-subhead">{{ book.author }}{% if book.year %}, {{ book.year }}{% endif %}</p>
+    <p class="mn-subhead">{{ book.author }}{% if book.year %}, {% if book.approximate %}c. {% endif %}{{ book.year }}{% endif %}</p>
   </header>
   <p class="rw-meta">{{ book.rights }}</p>
 </section>

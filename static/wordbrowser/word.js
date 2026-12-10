@@ -1,6 +1,7 @@
 // Rare words browser: one word's page. The page is drawn on the server; this
-// loads each book's sentences when its row is opened, reveals long lists,
-// and opens the row a chart dot points to. Book text is added with DOM
+// loads each book's sentences when its row is opened, loads the further books
+// of a meaning (the page holds its first few), and opens the row a chart dot
+// points to. Book text is added with DOM
 // calls only (no innerHTML).
 (function () {
   'use strict';
@@ -17,8 +18,8 @@
   }
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
 
-  function api(params) {
-    const url = new URL(cfg.urls.uses, location.origin);
+  function api(params, which) {
+    const url = new URL(cfg.urls[which || 'uses'], location.origin);
     url.searchParams.set('v', cfg.version);
     url.searchParams.set('w', cfg.lemma);
     for (const [k, v] of params) url.searchParams.set(k, v);
@@ -106,31 +107,90 @@
     page(FIRST);
   }
 
-  const rows = document.querySelectorAll('details.wp-book');
-  rows.forEach((row) => {
+  function watch(row) {
     row.addEventListener('toggle', () => { if (row.open) load(row); });
     if (row.open) load(row);
-  });
+  }
+  document.querySelectorAll('details.wp-book').forEach(watch);
 
   // ------------------------------------------------------------ long lists
-  function reveal(key) {
-    document.querySelectorAll('details.wp-book[data-m="' + CSS.escape(key) + '"][hidden]')
-      .forEach((row) => { row.hidden = false; });
-    const button = document.querySelector('.wp-all[data-for="' + CSS.escape(key) + '"]');
-    if (button) button.remove();
+  // A row as the server draws it in _meanings.html.
+  function rowNode(meaning, data) {
+    const row = el('details', 'wp-book');
+    row.id = data.id;
+    row.dataset.m = meaning;
+    row.dataset.b = data.b;
+    const summary = el('summary');
+    const title = el('span', 'wp-btitle');
+    const link = el('a', null, data.title);
+    link.href = data.url;
+    title.append(link, ' ', el('span', 'wp-by', data.by));
+    data.also.forEach((also) => {
+      const tag = el('span', 'wp-also', 'also ');
+      tag.style.setProperty('--c', also.colour);
+      tag.append(el('b', null, String(also.num)));
+      title.append(' ', tag);
+    });
+    const count = el('span', 'wp-count', data.note);
+    if (data.count_title) count.title = data.count_title;
+    summary.append(title, count);
+    const uses = el('div', 'wp-uses');
+    const back = el('p', 'rw-meta');
+    const list = el('a', null, 'The book’s word list');
+    list.href = data.url;
+    back.append(list);
+    uses.append(back);
+    row.append(summary, uses);
+    return row;
+  }
+
+  const loading = {};
+  // Loads the meaning's next books; resolves to false when there are no more.
+  function more(button) {
+    const meaning = button.dataset.for;
+    if (loading[meaning]) return loading[meaning];
+    const shown = Number(button.dataset.shown);
+    button.disabled = true;
+    button.textContent = 'Loading…';
+    loading[meaning] = api([['m', meaning], ['offset', shown]], 'rows').then((data) => {
+      data.rows.forEach((r) => {
+        const row = rowNode(meaning, r);
+        button.before(row);
+        watch(row);
+      });
+      button.dataset.shown = shown + data.rows.length;
+      const left = data.total - (shown + data.rows.length);
+      if (left > 0 && data.rows.length) {
+        button.textContent = 'Show ' + Math.min(left, 50) + ' more (' + left + ' left)';
+        button.disabled = false;
+        return true;
+      }
+      button.remove();
+      return false;
+    }).catch((err) => {
+      button.textContent = err.message + ' Try again';
+      button.disabled = false;
+      return false;
+    }).finally(() => { delete loading[meaning]; });
+    return loading[meaning];
   }
   document.querySelectorAll('.wp-all').forEach((button) => {
     button.hidden = false;
-    button.addEventListener('click', () => reveal(button.dataset.for));
+    button.addEventListener('click', () => more(button));
   });
 
   // ------------------------------------------------------------ chart dots
-  // A dot links to its book's row (#r1-slug); a lane to its meaning (#r1).
-  function follow() {
+  // A dot links to its book's row (#r1-key), loading the meaning's further
+  // books until the row is there; a lane links to its meaning (#r1).
+  async function follow() {
     const id = decodeURIComponent(location.hash.slice(1));
-    const target = id && document.getElementById(id);
+    if (!id) return;
+    let target = document.getElementById(id);
+    const meaning = id.split('-')[0];
+    const button = document.querySelector('.wp-all[data-for="' + CSS.escape(meaning) + '"]');
+    while (!target && button && button.isConnected && await more(button)) target = document.getElementById(id);
+    target = target || document.getElementById(id);
     if (!target || !target.matches('details.wp-book')) return;
-    if (target.hidden) reveal(target.dataset.m);
     target.open = true;
     target.scrollIntoView({ block: 'start' });
   }
