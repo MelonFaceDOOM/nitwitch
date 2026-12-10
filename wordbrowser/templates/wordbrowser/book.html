@@ -21,7 +21,7 @@
 <section class="mn-panel" id="rw-book">
   <nav class="rw-tabs" role="tablist">
     {% for tab in tabs %}
-    <button type="button" role="tab" class="rw-tab{% if tab.secondary %} rw-tab--secondary{% endif %}"
+    <button type="button" role="tab" class="rw-tab"
             data-list="{{ tab.name }}" data-about="{{ tab.about }}"{% if tab.count == 0 %} disabled{% endif %}>
       {{ tab.label }} <span class="rw-tab-count" data-count-for="{{ tab.name }}">{{ tab.count }}</span>
     </button>

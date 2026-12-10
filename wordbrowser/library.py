@@ -268,6 +268,9 @@ def _clean_use(use: dict, title: str | None) -> dict | None:
     }
 
 
+clean_use = _clean_use
+
+
 def uses(slug: str, name: str, lemma: str, offset: int = 0) -> dict:
     """One page of an entry's sentences, in book order."""
     if name not in LISTS:

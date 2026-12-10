@@ -1,0 +1,55 @@
+{% extends "wordbrowser/base_rw.html" %}
+{% load static %}
+
+{% block title %}{{ word.lemma }} — Rare words — Nitwitch{% endblock %}
+
+{% block rw_head %}
+<script defer src="{% static 'wordbrowser/word.js' %}"></script>
+{% endblock %}
+
+{% block rw_body %}
+<section class="mn-panel">
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">Rare words</a> / {{ word.lemma }}</p>
+  <header class="mn-header wp-head">
+    <h1>{{ word.lemma }}</h1>
+    {% for label in word.labels %}<span class="rw-tag">{{ label }}</span>{% endfor %}
+    {% if word.known is not None %}<span class="rw-known" title="Share of people who know this word">known by {% widthratio word.known 1 100 %}%</span>{% endif %}
+    {% if word.everyday %}<span class="rw-tag">everyday word</span>{% endif %}
+  </header>
+  <p class="wp-summary">{{ word.summary }}</p>
+</section>
+
+{% if word.rare %}
+{% if word.rare.chart %}
+<section class="mn-panel" id="over-time">
+  <h2 class="wp-h2">Over time</h2>
+  {% include "wordbrowser/_chart.html" with chart=word.rare.chart sized_by="its uses in that meaning" label="Books that list the word, by year and meaning" %}
+</section>
+{% endif %}
+<section class="mn-panel" id="meanings">
+  <h2 class="wp-h2">Meanings in these books</h2>
+  {% include "wordbrowser/_meanings.html" with section=word.rare uses_word="use" %}
+  <p class="rw-meta wp-note">Each use was matched to one of the dictionary’s definitions by a language model, so a book that uses two meanings is listed under both.
+  {% if word.rare.some %}In {{ word.rare.some }} book{{ word.rare.some|pluralize }} only a sample of uses was checked.{% endif %}
+  {% if word.rare.first %}In {{ word.rare.first }} book{{ word.rare.first|pluralize }} the meaning was judged from one use, so the whole book is under it.{% endif %}
+  Sentences marked “uncertain” could be read more than one way.</p>
+</section>
+{% endif %}
+
+{% if word.old %}
+{% if word.old.chart %}
+<section class="mn-panel" id="old-over-time">
+  <h2 class="wp-h2">Old meanings over time</h2>
+  {% include "wordbrowser/_chart.html" with chart=word.old.chart sized_by="its checked uses in that old meaning" label="Books that use the word in an old meaning, by year" %}
+</section>
+{% endif %}
+<section class="mn-panel" id="old-meanings">
+  <h2 class="wp-h2">Old meanings in these books</h2>
+  {% include "wordbrowser/_meanings.html" with section=word.old uses_word="checked use" %}
+  <p class="rw-meta wp-note">At most five uses of the word are checked in each book, so a book can use an old meaning more often than shown.</p>
+</section>
+{% endif %}
+
+<noscript><style>.rw .wp-books .wp-book[hidden] { display: block !important; }</style></noscript>
+{{ config|json_script:"rw-config" }}
+{% endblock %}

@@ -11,7 +11,7 @@ from django.views.decorators.http import condition, require_GET
 
 from guard.limits import rate_limit
 
-from . import library
+from . import library, wordpage
 
 # The library only changes on deploy, and every API address carries its
 # version (?v=), so responses can be cached hard.
@@ -27,6 +27,9 @@ LIST_INFO = {
     'capitalised': ('Capitalised', 'Dictionary words this book nearly always capitalises: places, peoples, myths.'),
     'unknown': ('Not in the dictionary', 'Coinages, dialect, foreign words and misprints. Most used first.'),
 }
+# The lists the book page offers. The API still serves the others
+# (derived, capitalised, unknown); the page no longer links them.
+SHOWN_LISTS = ('words', 'phrases', 'senses')
 PRESETS = [
     (0.5, 'Hardest', 'known by at most half of people'),
     (0.7, 'Harder', 'known by at most 70% of people'),
@@ -80,8 +83,8 @@ def book(request, key):
         return redirect('wordbrowser:book', key=found['key'], permanent=True)
     tabs = [
         {'name': name, 'label': LIST_INFO[name][0], 'about': LIST_INFO[name][1],
-         'count': found['counts'].get(name, 0), 'secondary': name in ('derived', 'capitalised', 'unknown')}
-        for name in library.LISTS
+         'count': found['counts'].get(name, 0)}
+        for name in SHOWN_LISTS
     ]
     config = {
         'book': found['key'],
@@ -94,6 +97,7 @@ def book(request, key):
             'list': reverse('wordbrowser:api_list', args=[found['key'], 'NAME']),
             'uses': reverse('wordbrowser:api_uses', args=[found['key'], 'NAME']),
             'first': reverse('wordbrowser:api_first', args=[found['key'], 'NAME']),
+            'word': reverse('wordbrowser:word', args=['LEMMA']),
         },
         'firstBatch': library.FIRST_BATCH,
     }
@@ -102,6 +106,28 @@ def book(request, key):
         'tabs': tabs,
         'presets': PRESETS,
         'config': config,
+    })
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def word(request, lemma):
+    try:
+        found, moved = wordpage.find(lemma)
+        ver = library.version()
+    except library.Unavailable:
+        return _unavailable(request)
+    if moved:
+        return redirect('wordbrowser:word', lemma=moved)
+    if found is None:
+        raise Http404('No book in the library lists this word.')
+    return render(request, 'wordbrowser/word.html', {
+        'word': found,
+        'config': {
+            'lemma': found['lemma'],
+            'version': ver,
+            'urls': {'uses': reverse('wordbrowser:api_word_uses')},
+        },
     })
 
 
@@ -147,6 +173,18 @@ def api_uses(request, key, name):
     try:
         offset = int(request.GET.get('offset', 0))
         data = library.uses(_book_or_404(key)['slug'], name, request.GET['lemma'], offset)
+    except library.Unavailable:
+        return _unavailable(request, as_json=True)
+    except (KeyError, ValueError):
+        return JsonResponse({'error': 'not found'}, status=404)
+    return JsonResponse(data, json_dumps_params={'ensure_ascii': False})
+
+
+@_api
+def api_word_uses(request):
+    try:
+        data = wordpage.uses(request.GET['w'], request.GET['m'], request.GET['b'],
+                             request.GET.get('offset', 0), request.GET.get('size', wordpage.SENTENCES))
     except library.Unavailable:
         return _unavailable(request, as_json=True)
     except (KeyError, ValueError):

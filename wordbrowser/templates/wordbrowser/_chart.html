@@ -1,0 +1,25 @@
+{# One word's books over time: lanes of dots (one per book) under bars of uses per million words. #}
+<div class="wp-chart" style="--lanes: {{ chart.lanes|length }}">
+  <div class="wp-keys" aria-hidden="true">
+    <p class="wp-ax-label">Uses per million<br>words, by 25 years</p>
+    {% for lane in chart.lanes %}
+    <p class="wp-lane"><span class="wp-num" style="--c: {{ lane.colour }}">{{ lane.num }}</span><span class="wp-lane-text" title="{{ lane.label }}">{{ lane.label }}</span></p>
+    {% endfor %}
+  </div>
+  <div class="wp-plot">
+    <svg width="100%" height="{{ chart.height }}" role="img" aria-label="{{ label }}">
+      <defs>
+        <pattern id="{{ chart.id }}-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="6" class="wp-hatch-line"/>
+        </pattern>
+      </defs>
+      {% for span in chart.spans %}{% if span.thin %}<rect x="{{ span.x }}" y="0" width="{{ span.w }}" height="{{ chart.hatch_height }}" fill="url(#{{ chart.id }}-hatch)"/>{% endif %}{% if span.h %}<rect class="wp-bar" x="{{ span.x }}" y="{{ span.y }}" width="{{ span.w }}" height="{{ span.h }}"><title>{{ span.title }}</title></rect>{% endif %}{% endfor %}
+      {% for y in chart.rules %}<line class="wp-rule" x1="0" x2="100%" y1="{{ y }}" y2="{{ y }}"/>{% endfor %}
+      {% for dot in chart.dots %}<a href="#{{ dot.href }}"><circle class="wp-dot" cx="{{ dot.x }}" cy="{{ dot.y }}" r="{{ dot.r }}" style="--c: {{ dot.colour }}"><title>{{ dot.title }}</title></circle></a>{% endfor %}
+      {% for tick in chart.ticks %}<line class="wp-tick" x1="{{ tick.x }}" x2="{{ tick.x }}" y1="{{ chart.axis }}" y2="{{ chart.tick_end }}"/><text class="wp-ax" x="{{ tick.x }}" y="{{ chart.axis_text }}" text-anchor="middle">{{ tick.year }}</text>{% endfor %}
+    </svg>
+  </div>
+</div>
+<p class="rw-meta wp-caption">Each dot is a book at the year of its text, sized by {{ sized_by }}.
+A book counts only where the word was rare enough to be listed there.
+<span class="wp-hatch-key"></span> fewer than 5 books in the library from those years.</p>

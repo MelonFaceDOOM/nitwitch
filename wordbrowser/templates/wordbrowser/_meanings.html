@@ -1,0 +1,22 @@
+{# Each meaning, numbered and coloured as its lane, with the books that use it. #}
+{% for group in section.groups %}
+<article class="wp-meaning" id="{{ group.key }}" style="--c: {{ group.colour }}">
+  <header class="wp-mhead">
+    <span class="wp-num">{{ group.num }}</span>
+    <p class="wp-gloss">{% if group.none %}<i>None of the dictionary’s definitions fits.</i>{% else %}{% if group.of %}<span class="rw-def-note">as </span><i>{{ group.of }}</i>: {% endif %}{{ group.gloss }}{% endif %}{% if group.pos %} <span class="rw-def-note">{{ group.pos }}</span>{% endif %}{% if group.general %} <span class="rw-def-note">(general definition)</span>{% endif %}</p>
+    <p class="wp-mmeta">{{ group.books }} book{{ group.books|pluralize }}{% if group.years %}, {{ group.years }}{% endif %} · {{ group.uses }} {{ uses_word }}{{ group.uses|pluralize }}</p>
+  </header>
+  <div class="wp-books">
+    {% for row in group.rows %}
+    <details class="wp-book" id="{{ row.id }}" data-m="{{ group.key }}" data-b="{{ row.key }}"{% if row.open %} open{% endif %}{% if row.hidden %} hidden{% endif %}>
+      <summary>
+        <span class="wp-btitle"><a href="{{ row.url }}">{{ row.title }}</a> <span class="wp-by">{{ row.by }}</span>{% for also in row.also %} <span class="wp-also" style="--c: {{ also.colour }}">also <b>{{ also.num }}</b></span>{% endfor %}</span>
+        <span class="wp-count"{% if row.count_title %} title="{{ row.count_title }}"{% endif %}>{{ row.note }}</span>
+      </summary>
+      <div class="wp-uses"><p class="rw-meta"><a href="{{ row.url }}">The book’s word list</a></p></div>
+    </details>
+    {% endfor %}
+    {% if group.more %}<button type="button" class="mn-link-btn wp-all" data-for="{{ group.key }}" hidden>All {{ group.books }} books</button>{% endif %}
+  </div>
+</article>
+{% endfor %}

@@ -37,6 +37,7 @@ def _word(lemma, places, known=0.4, gloss='a gloss', definition=None, **extra):
         'named_entity': False, 'built_from': extra.get('built_from'), 'count': len(places), 'zipf': 1.5,
         'known': known, 'known_source': 'prevalence', 'kind': 'word', 'in_dict': True,
         'forms': extra.get('forms', {lemma: len(places)}), 'occurrences': places, 'definition': definition,
+        'meanings': extra.get('meanings'),
     }
 
 
@@ -62,14 +63,20 @@ def build_library(path):
         ), _result(
             words=[
                 _word('leviathan', [_at(MOBY, 0, 'leviathan'), _at(MOBY, 1, 'leviathan'), _at(MOBY, 2, 'Leviathans')],
-                      known=0.6, definition={'n': 1, 'gloss': 'a sea monster', 'of': None}),
+                      known=0.6, definition={'n': 1, 'pos': 'noun', 'gloss': 'a sea monster', 'of': None,
+                                             'sure': True, 'at': 1},
+                      meanings={'state': 'all', 'judged': 3, 'none': [], 'unsure': [2], 'list': [
+                          {'n': 1, 'pos': 'noun', 'gloss': 'a sea monster', 'uses': [0, 1]},
+                          {'n': 2, 'pos': 'noun', 'gloss': 'anything very large', 'uses': [2]},
+                      ]}),
                 _word('ishmael', [_at(MOBY, 0, 'Ishmael')], known=0.9),
                 _word('dusk', [_at(MOBY, 2, 'dusk')], known=None, gloss='twilight'),
             ],
             phrases=[_word('gave chase', [_at(MOBY, 2, 'gave chase')], known=0.7)],
             unknown=[_word('nobody', [_at(MOBY, 0, 'Nobody')], known=None)],
             senses=[{'lemma': 'crew', 'meaning': 'a band of people', 'count': 1, 'uses': 1, 'checked': 1,
-                     'forms': {'crew': 1}, 'occurrences': [_at(MOBY, 2, 'crew')]}],
+                     'forms': {'crew': 1}, 'occurrences': [_at(MOBY, 2, 'crew')],
+                     'by_meaning': [{'meaning': 'a band of people', 'uses': [0]}]}],
         ), source='standard-ebooks')
         for slug, author in (('dickinson_poems', 'Emily Dickinson'), ('keats_poems', 'John Keats'),
                              ('keats_poems-copy', 'John Keats')):
@@ -142,7 +149,9 @@ class BrowserTests(TestCase):
         self.assertNotContains(response, 'Gutenberg')
         config = response.context['config']
         self.assertEqual(config['lists']['words']['count'], 3)
-        self.assertEqual(config['lists']['derived']['count'], 0)
+        self.assertEqual(set(config['lists']), {'words', 'phrases', 'senses'})
+        self.assertEqual(config['urls']['word'], reverse('wordbrowser:word', args=['LEMMA']))
+        self.assertNotContains(response, 'Not in the dictionary')
 
     def test_internal_names_redirect(self):
         response = self.client.get(reverse('wordbrowser:book', args=['herman-melville_moby-dick']))
@@ -156,6 +165,58 @@ class BrowserTests(TestCase):
     def test_credits(self):
         response = self.client.get(reverse('wordbrowser:credits'))
         self.assertContains(response, 'CC BY-NC-SA 4.0')
+
+    # ------------------------------------------------------------ word pages
+    def word(self, lemma):
+        return self.client.get(reverse('wordbrowser:word', args=[lemma]))
+
+    def test_word_page_groups_uses_by_meaning(self):
+        response = self.word('leviathan')
+        self.assertContains(response, 'A rare word, used 3 times in 1 book, 1851, in 2 meanings.')
+        self.assertContains(response, 'anything very large')
+        self.assertNotContains(response, 'herman-melville_moby-dick')  # internal names stay internal
+        rare = response.context['word']['rare']
+        first, second = rare['groups']
+        self.assertEqual((first['gloss'], first['uses'], first['num']), ('a sea monster', 2, 1))
+        self.assertEqual(first['rows'][0]['note'], '2 of 3 uses')
+        self.assertEqual(first['rows'][0]['places'], [1, 0])  # the fitted use first
+        self.assertEqual(first['rows'][0]['also'], [{'num': 2, 'colour': second['colour']}])
+        self.assertEqual(second['rows'][0]['url'], reverse('wordbrowser:book', args=['moby-dick']))
+        chart = rare['chart']
+        self.assertEqual([lane['num'] for lane in chart['lanes']], [1, 2])
+        self.assertEqual(chart['height'], 26 * (2 + 2 + 1))  # bars, lanes, axis: whole units
+
+    def test_word_uses_api(self):
+        url = reverse('wordbrowser:api_word_uses')
+        slug = 'moby-dick'
+        data = json.loads(self.client.get(url, {'w': 'leviathan', 'm': 'r1', 'b': slug}).content)
+        self.assertEqual(data['total'], 2)
+        # Use 1 (fitted, so first) mentions the trademark and is dropped.
+        self.assertEqual([u['sentence'] for u in data['uses']], ['The leviathan swam past the ship.'])
+        data = json.loads(self.client.get(url, {'w': 'leviathan', 'm': 'r2', 'b': slug}).content)
+        self.assertTrue(data['uses'][0]['unsure'])
+        for params in ({'w': 'leviathan', 'm': 'r9', 'b': slug}, {'w': 'nope', 'm': 'r1', 'b': slug},
+                       {'w': 'leviathan', 'm': 'r1'}):
+            self.assertEqual(self.client.get(url, params).status_code, 404)
+
+    def test_old_meaning_word(self):
+        response = self.word('crew')
+        self.assertContains(response, 'everyday word')
+        self.assertContains(response, 'a band of people')
+        self.assertContains(response, '1 of 1 checked')
+        self.assertIsNone(response.context['word']['rare'])
+
+    def test_word_held_twice_counts_once(self):
+        response = self.word('gossamer')
+        rare = response.context['word']['rare']
+        self.assertEqual(rare['books'], 2)  # Dickinson and Keats, not Keats's second copy
+        self.assertIsNone(rare['chart'])    # neither has a year
+        self.assertContains(response, '(general definition)')
+
+    def test_word_redirects_and_404(self):
+        self.assertRedirects(self.word('Leviathan'), reverse('wordbrowser:word', args=['leviathan']))
+        self.assertEqual(self.word('nope').status_code, 404)
+        self.assertEqual(self.word('gave chase').status_code, 200)
 
     # ------------------------------------------------------------ API
     def test_list(self):
@@ -216,6 +277,7 @@ class MissingLibraryTests(TestCase):
     def test_unavailable(self):
         self.assertEqual(self.client.get(reverse('wordbrowser:index')).status_code, 503)
         self.assertEqual(self.client.get(reverse('wordbrowser:book', args=['x'])).status_code, 503)
+        self.assertEqual(self.client.get(reverse('wordbrowser:word', args=['x'])).status_code, 503)
         response = self.client.get(reverse('wordbrowser:api_list', args=['x', 'words']))
         self.assertEqual(response.status_code, 503)
         self.assertIn('error', json.loads(response.content))

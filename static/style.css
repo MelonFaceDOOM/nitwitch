@@ -1398,9 +1398,8 @@ button.mn-link-btn:hover {
 }
 
 /* article-specific content page elements: reading text on a panel, one line
-   per grid row */
+   per grid row; full sheet width, so one free cell either side */
 .article-content {
-  max-width: calc(26 * var(--u));
   padding: var(--u) calc(2 * var(--u));
   font: 17px/26px var(--serif);
   text-align: left;
@@ -2153,20 +2152,13 @@ div.article-center {
   display: none;
 }
 
-/* the three main lists on the first line, the others always on the second */
+/* the three lists */
 .rw-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 13px;
   margin-bottom: 13px;
 }
-.rw-tabs::before {
-  content: "";
-  order: 1;
-  flex-basis: 100%;
-  height: 0;
-}
-
 .rw-tab {
   font: inherit;
   font-size: var(--mn-body);
@@ -2177,12 +2169,6 @@ div.article-center {
   padding: 0;
   color: var(--mn-ink);
   cursor: pointer;
-}
-
-.rw-tab--secondary {
-  order: 2;
-  font-size: var(--mn-meta);
-  color: var(--muted);
 }
 
 .rw-tab.is-active {
@@ -2200,10 +2186,15 @@ div.article-center {
   color: var(--muted);
 }
 
+/* what the current list holds: a tinted band one line tall per line of text,
+   set apart from the controls above and below it */
 .rw-about {
   margin: 0 0 13px 0;
-  font-size: var(--mn-meta);
-  line-height: var(--mn-lh);
+  padding: 0 13px;
+  font: italic 16px/26px var(--serif);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--mn-accent) 10%, transparent);
+  box-shadow: inset 3px 0 0 var(--mn-accent);
 }
 
 .rw-rarity {
@@ -2249,11 +2240,6 @@ div.article-center {
   padding: 0 6px;
   border: 1px solid #6b6257;
   color: var(--muted);
-}
-
-.rw button.rw-know {
-  margin-left: auto;
-  font-size: var(--mn-meta);
 }
 
 .rw-def {
@@ -2321,8 +2307,158 @@ div.article-center {
   margin-top: 26px;
 }
 
+/* ------------------------------------------------- rare words: word pages */
+.wp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 13px;
+}
+.wp-head h1 { margin: 0; }
+
+.wp-summary {
+  margin: 0;
+  font: 17px/26px var(--serif);
+}
+
+.wp-h2 {
+  margin: 0 0 13px;
+  font: 600 13px/26px var(--sans);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* The chart: a key column, then the plot. Every row is one unit: two for the
+   bars, one per lane, one for the axis. The plot's x positions are
+   percentages, so only its width changes with the sheet. */
+.wp-chart {
+  display: grid;
+  grid-template-columns: calc(8 * var(--u)) 1fr;
+}
+.wp-keys { min-width: 0; }
+.wp-ax-label {
+  margin: 0;
+  height: calc(2 * var(--u));
+  font: 12px/var(--u) var(--sans);
+  color: var(--muted);
+}
+.wp-lane {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--u);
+  margin: 0;
+  font: 14px/var(--u) var(--sans);
+  box-shadow: inset 0 1px 0 var(--rule);
+}
+.wp-lane:last-child { box-shadow: inset 0 1px 0 var(--rule), inset 0 -1px 0 var(--rule); }
+.wp-lane-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-right: 6px;
+}
+.wp-plot { padding: 0 10px; min-width: 0; }
+.wp-plot svg { display: block; overflow: visible; }
+.wp-plot .wp-rule { stroke: var(--rule); }
+.wp-plot .wp-bar { fill: var(--muted); fill-opacity: .45; }
+.wp-plot .wp-hatch-line { stroke: var(--muted); stroke-opacity: .35; stroke-width: 2; }
+.wp-plot .wp-dot { fill: var(--c); fill-opacity: .55; stroke: var(--c); stroke-width: 1.2; }
+.wp-plot a:hover .wp-dot, .wp-plot a:focus .wp-dot { fill-opacity: .9; }
+.wp-plot .wp-tick { stroke: var(--ink); }
+.wp-plot .wp-ax { font: 12px var(--sans); fill: var(--muted); }
+
+.wp-caption { margin-top: 13px; }
+.wp-hatch-key {
+  display: inline-block;
+  width: 18px;
+  height: 12px;
+  vertical-align: -1px;
+  background: repeating-linear-gradient(45deg, rgba(107, 94, 78, .45) 0 2px, transparent 2px 5px);
+}
+
+/* each meaning: a numbered block in its lane's colour, then its books */
+.wp-meaning {
+  border-top: 1px solid var(--rule);
+  padding: 12px 0 13px;
+  scroll-margin-top: calc(3 * var(--u));
+}
+.wp-mhead {
+  display: grid;
+  grid-template-columns: var(--u) 1fr;
+  column-gap: 13px;
+}
+.wp-num {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 2px;
+  border-radius: 50%;
+  background: var(--c, var(--mn-accent));
+  color: #fff;
+  font: 600 13px/1 var(--sans);
+}
+.wp-gloss {
+  margin: 0;
+  font: 17px/26px var(--serif);
+}
+.wp-mmeta {
+  grid-column: 2;
+  margin: 0;
+  font-size: 14px;
+  line-height: 26px;
+  color: var(--muted);
+}
+
+.wp-books { margin: 0 0 0 39px; }
+.wp-book {
+  border-top: 1px dotted var(--rule);
+  margin-top: -1px;
+  scroll-margin-top: calc(3 * var(--u));
+}
+.wp-book > summary {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: baseline;
+  line-height: 26px;
+  font-size: 15px;
+  list-style: none;
+  cursor: pointer;
+}
+.wp-book > summary::-webkit-details-marker { display: none; }
+.wp-book > summary::before {
+  content: "▸";
+  color: var(--muted);
+  font-size: 12px;
+}
+.wp-book[open] > summary::before { content: "▾"; }
+.wp-btitle a:link, .wp-btitle a:visited { color: var(--ink); }
+.wp-by { color: var(--muted); font-size: 14px; }
+.wp-count { color: var(--muted); font-size: 14px; white-space: nowrap; padding-left: 13px; }
+.wp-uses { padding: 0 0 13px 18px; }
+.wp-uses .rw-use:first-child { margin-top: 0; }
+.wp-also {
+  font-size: 12px;
+  line-height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--c);
+  color: var(--c);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.wp-unsure { font-style: italic; }
+.rw button.wp-all { font-size: 14px; line-height: 26px; padding-left: 18px; }
+.wp-note { margin-top: 13px; }
+
 @media (max-width: 700px) {
-  .rw button.rw-know {
-    margin-left: 0;
-  }
+  /* the lanes keep only their numbers, which match the blocks below */
+  .wp-chart { grid-template-columns: var(--u) 1fr; }
+  .wp-ax-label { visibility: hidden; }
+  .wp-lane-text { display: none; }
+  .wp-books { margin-left: 0; }
+  .wp-book > summary { font-size: 14px; }
+  .wp-by { display: block; }
 }

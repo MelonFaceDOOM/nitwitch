@@ -5,7 +5,6 @@
 
   const cfg = JSON.parse(document.getElementById('rw-config').textContent);
   const PAGE = 50;
-  const KNOWN_KEY = 'rarewords.known.v1';   // ["w:lemma", "s:lemma", ...]
   const CUTOFF_KEY = 'rarewords.cutoff.v1';
 
   const $ = (id) => document.getElementById(id);
@@ -24,18 +23,7 @@
   let current = null;
   let shown = [];            // entries of the current list after filtering
   let rendered = 0;
-  let showKnown = false;
   let cutoff = parseFloat(localStorage.getItem(CUTOFF_KEY)) || cfg.cutoff;
-  let known = new Set(readJSON(KNOWN_KEY, []));
-
-  function readJSON(key, fallback) {
-    try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; }
-  }
-  function saveKnown() {
-    try { localStorage.setItem(KNOWN_KEY, JSON.stringify([...known])); } catch (e) { /* private mode */ }
-  }
-  // Knowing the word "want" is not knowing it once meant "lack".
-  const knownKey = (name, entry) => (name === 'senses' ? 's:' : 'w:') + entry.lemma;
 
   function api(kind, name, params) {
     const url = new URL(cfg.urls[kind].replace('NAME', name), location.origin);
@@ -96,7 +84,10 @@
     box.dataset.lemma = entry.lemma;
 
     const head = el('div', 'rw-entry-head');
-    head.append(el('span', 'rw-word', entry.printed || entry.lemma));
+    // The headword leads to its page: every book that lists it, by meaning.
+    const word = el('a', 'rw-word', entry.printed || entry.lemma);
+    word.href = cfg.urls.word.replace('LEMMA', encodeURIComponent(entry.lemma));
+    head.append(word);
     if (entry.printed) head.append(el('span', 'rw-headword', '(' + entry.lemma + ')'));
     for (const label of entry.labels || []) head.append(el('span', 'rw-tag', label));
     if (entry.known !== null && entry.known !== undefined) {
@@ -104,20 +95,6 @@
       k.title = 'Share of people who know this word';
       head.append(k);
     }
-    const isKnown = known.has(knownKey(name, entry));
-    const kb = el('button', 'mn-link-btn rw-know', isKnown ? 'forget' : 'I know this');
-    kb.type = 'button';
-    kb.title = isKnown ? 'Show this again in every book' : 'Hide this in every book';
-    kb.addEventListener('click', () => {
-      const key = knownKey(name, entry);
-      if (known.has(key)) known.delete(key); else known.add(key);
-      saveKnown();
-      box.remove();
-      shown = shown.filter((e) => e !== entry);
-      rendered = Math.max(0, rendered - 1);
-      updateStatus();
-    });
-    head.append(kb);
     box.append(head);
 
     if (name === 'senses') {
@@ -202,36 +179,18 @@
   // ------------------------------------------------------------ filtering
   function filtered(name) {
     const scored = cfg.scored.includes(name);
-    return (lists[name] || []).filter((e) => {
-      if (scored && e.known !== null && e.known > cutoff + 1e-9) return false;
-      return showKnown === known.has(knownKey(name, e));
-    });
-  }
-
-  function hiddenKnownCount(name) {
-    const scored = cfg.scored.includes(name);
     return (lists[name] || []).filter((e) =>
-      known.has(knownKey(name, e)) && !(scored && e.known !== null && e.known > cutoff + 1e-9)).length;
+      !(scored && e.known !== null && e.known > cutoff + 1e-9));
   }
 
   function updateStatus() {
     els.status.textContent = '';
     if (!lists[current]) return;
     const total = shown.length;
-    els.status.append(showKnown
-      ? plural(total, 'entry', 'entries') + ' you marked as known. '
-      : 'Showing ' + Math.min(rendered, total) + ' of ' + plural(total, 'entry', 'entries') + '. ');
-    const hidden = hiddenKnownCount(current);
-    if (hidden || showKnown) {
-      const toggle = el('button', 'mn-link-btn',
-        showKnown ? 'Back to the list' : plural(hidden, 'entry', 'entries') + ' you know hidden: show them');
-      toggle.type = 'button';
-      toggle.addEventListener('click', () => { showKnown = !showKnown; draw(); });
-      els.status.append(toggle);
-    }
+    els.status.append('Showing ' + Math.min(rendered, total) + ' of ' + plural(total, 'entry', 'entries') + '.');
     els.more.hidden = rendered >= total;
     const count = document.querySelector('[data-count-for="' + current + '"]');
-    if (count && !showKnown) count.textContent = total;
+    if (count) count.textContent = total;
   }
 
   function draw() {
@@ -239,9 +198,7 @@
     rendered = 0;
     els.entries.textContent = '';
     if (!shown.length) {
-      els.entries.append(el('p', 'rw-meta', showKnown
-        ? 'Nothing here is marked as known.'
-        : 'Nothing in this list at this setting.'));
+      els.entries.append(el('p', 'rw-meta', 'Nothing in this list at this setting.'));
     }
     renderMore();
   }
@@ -256,7 +213,6 @@
   function select(name) {
     if (!cfg.lists[name] || !cfg.lists[name].count) name = 'words';
     current = name;
-    showKnown = false;
     els.tabs.forEach((t) => t.classList.toggle('is-active', t.dataset.list === name));
     els.tabs.forEach((t) => t.setAttribute('aria-selected', t.dataset.list === name));
     const tab = document.querySelector('.rw-tab[data-list="' + name + '"]');
