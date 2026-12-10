@@ -260,6 +260,20 @@ else:
         'www.nitiwtch.ddns.net',
     ]
 
+    # HTTPS. nginx ends TLS, sends every plain-HTTP request to
+    # https://nitwitch.com, and reaches gunicorn only through proxy_params,
+    # which sets X-Forwarded-Proto. Trusting that header lets Django know a
+    # request was secure, so links it builds (confirmation and password-reset
+    # emails) start with https:// and the redirect below never loops.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    ACCOUNT_DEFAULT_HTTP_PROTOCOL = 'https'
+    # HSTS for nitwitch.com only: no includeSubDomains, no preload. 30 days;
+    # raise to a year (31536000) once it has run without trouble.
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30
+
     # Prod: users must click the link in a confirmation email before they can log
     # in. New accounts are non-admin; an existing admin promotes them later.
     ACCOUNT_EMAIL_VERIFICATION = 'mandatory'
