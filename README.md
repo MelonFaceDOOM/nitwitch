@@ -255,8 +255,10 @@ matches write endpoints, if you want POSTs held tighter.)
 
 The `wordbrowser` app shows the rare words, phrases and old meanings in each
 book of a library built offline by the `rarewords` package (a private repo,
-MelonFaceDOOM/rarewords). The site only reads the library: one SQLite file,
-replaced as a whole when books are added. Nothing about it is in Postgres.
+MelonFaceDOOM/rarewords). The site only reads the library: one SQLite file, or
+a release folder (the library's files plus a `manifest.json` naming each with
+its sha256), replaced as a whole when books are added. Nothing about it is in
+Postgres.
 
 - Pages:
   - `/rarewords/`: the library's numbers, a word finder and a book finder (suggestions as you type, from `api/suggest/`), a word of the day, and short lists to explore.
@@ -269,7 +271,17 @@ replaced as a whole when books are added. Nothing about it is in Postgres.
   - Every request after that is served from memory.
   - The word of the day is chosen by date, so everyone sees the same word all day.
 - `RAREWORDS_LIBRARY` (in `.env`; default `/mnt/md0/rarewords/library.sqlite`)
-  is the path the site reads. On the server it is a symlink to a dated copy.
+  is the path the site reads: a file or a release folder. On the server it is a
+  symlink to a dated copy.
+- **Read-only.**
+  - Each worker thread keeps one read-only connection to the library. In production it is opened as immutable; with `DEBUG` on it is not, so a library rebuilt under a running dev server is still read correctly. `RAREWORDS_IMMUTABLE` overrides this.
+  - Opening never writes. A library missing a table or column the site reads, or stating a newer `format_version` in its `meta` table, is refused with a 503 rather than failing inside a page.
+- **Speed:** `manage.py rarewords_bench [file or release folder] [--runs N] [--strict]` times every kind of page, cold and warm, against the budgets in the scaling plan:
+  - a page under 100 ms;
+  - an API call under 50 ms;
+  - a fresh worker's first page under 1 s;
+  - a page's HTML under 100 KB.
+  It writes nothing to the site's database. Run it against a new library before installing it.
 - If the file or the package is missing, `/rarewords/` answers 503 and the
   rest of the site is unaffected.
 - Every cache (in-process lists, the 7-day browser cache on the JSON API, the
@@ -364,6 +376,13 @@ copies; to roll back, run it again with an older one:
 ```bash
 venv/bin/python manage.py rarewords_install /mnt/md0/rarewords/library-20261201-101500.sqlite
 ```
+
+A release folder is installed the same way. `rarewords_install` copies it to
+`releases/<name>/` next to `RAREWORDS_LIBRARY` and checks every file against
+the manifest's size and sha256. It refuses the release, leaving nothing behind,
+if any file is missing or differs. Then it points the symlink at the folder.
+`manage.py rarewords_release library.sqlite <out> --name <date>` turns a single
+file into such a folder, until the rarewords build writes them itself.
 
 The gunicorn user needs read access to the folder and files only. Never put
 `books/`, `books_text/` or test libraries on the server.

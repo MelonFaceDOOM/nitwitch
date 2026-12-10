@@ -1,13 +1,21 @@
-"""Read access to the rarewords library: one SQLite file, built offline.
+"""Read access to the rarewords library, built offline.
 
-The site never writes to the library. It is replaced as a whole when books
-are added (see README, "Rare words browser"), so everything read from it can
-be cached until the file changes: ``version()`` changes with the file, and
-every cache below is keyed on it.
+The site never writes to the library. ``RAREWORDS_LIBRARY`` names either one
+SQLite file or a release folder: a folder holding the library's files and a
+``manifest.json`` that names them with their checksums. Either way a release
+never changes once installed; a new one is installed beside it and the
+setting's symlink is switched (see the ``rarewords_install`` command). So
+everything read from it can be cached until it is replaced: ``version()``
+changes with the release, and every cache below is keyed on it.
+
+Each worker thread keeps one read-only connection per release, opened with
+``mode=ro`` (and ``immutable=1`` outside development, where the file can be
+rebuilt under a running server). Opening never writes, even to bring an
+older library's tables up to date: that happens once, at install.
 
 The ``rarewords`` package is imported lazily, so the rest of the site keeps
-working on a machine where it, or the library file, is missing: every call
-here raises ``Unavailable`` instead.
+working on a machine where it, or the library, is missing: every call here
+raises ``Unavailable`` instead.
 """
 
 from __future__ import annotations
@@ -17,7 +25,10 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
+import threading
 from contextlib import contextmanager
+from pathlib import Path
 
 from django.conf import settings
 from django.utils.text import slugify
@@ -44,17 +55,62 @@ RESERVED_KEYS = frozenset({'api', 'books', 'credits', 'word', 'words'})
 # Where a long title's subtitle starts.
 _SUBTITLE = re.compile(r'\s*(?:;|\s/\s|\s:\s|:\s)\s*')
 
+# The library formats this site can read: meta.format_version, when the
+# library states one (libraries before it was introduced state none).
+FORMATS = frozenset({'1'})
+# What this site reads, by table. A library missing any of it is refused
+# with a clear message instead of failing inside a page.
+REQUIRED = {
+    'books': {'id', 'slug', 'source', 'title', 'author', 'rights', 'stats', 'year', 'text_year', 'same_as'},
+    'lemmas': {'id', 'lemma', 'gloss', 'labels'},
+    'book_words': {'book_id', 'lemma_id', 'bucket', 'count', 'known', 'forms', 'occurrences', 'definition',
+                   'meanings'},
+    'book_senses': {'book_id', 'word', 'meaning', 'count', 'uses', 'checked', 'occurrences', 'by_meaning'},
+    'word_forms': {'form', 'lemma_id'},
+    'sections': {'book_id', 'idx', 'title', 'body'},
+}
+MANIFEST = 'manifest.json'
+# Read-only file mapping: the OS keeps the hot pages of the library in memory.
+MMAP_BYTES = 1 << 30
+
 
 class Unavailable(Exception):
-    """The library file or the rarewords package is missing."""
+    """The library, or the rarewords package, is missing or cannot be read."""
+
+
+# ---------------------------------------------------------------- releases
+
+@functools.lru_cache(maxsize=8)
+def _manifest(folder: str, stamp: int) -> dict:
+    try:
+        with open(os.path.join(folder, MANIFEST), encoding='utf-8') as handle:
+            manifest = json.load(handle)
+        manifest['files']['library']['path']  # noqa: B018 - must be there
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Unavailable(f'{folder} has no readable {MANIFEST}: {error}') from error
+    return manifest
+
+
+def manifest_of(folder: str) -> dict:
+    """The manifest of a release folder, read once per change to it."""
+    try:
+        stamp = os.stat(os.path.join(folder, MANIFEST)).st_mtime_ns
+    except OSError as error:
+        raise Unavailable(f'no {MANIFEST} in {folder}') from error
+    return _manifest(folder, stamp)
 
 
 def library_path() -> str:
-    return settings.RAREWORDS_LIBRARY
+    """The library's SQLite file, through the release folder if there is one."""
+    configured = settings.RAREWORDS_LIBRARY
+    real = os.path.realpath(configured)
+    if os.path.isdir(real):
+        return os.path.join(real, manifest_of(real)['files']['library']['path'])
+    return configured
 
 
 def version() -> str:
-    """Changes whenever the library file is replaced (also through a symlink)."""
+    """Changes whenever the library is replaced (also through a symlink)."""
     path = library_path()
     try:
         real = os.path.realpath(path)
@@ -64,18 +120,104 @@ def version() -> str:
     return hashlib.sha1(f'{real}|{st.st_mtime_ns}|{st.st_size}'.encode()).hexdigest()[:16]
 
 
-@contextmanager
-def open_store():
+# ---------------------------------------------------------------- reading
+
+def check_format(db: sqlite3.Connection) -> None:
+    """Refuse a library this site cannot read. Raises Unavailable."""
+    try:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if 'meta' in tables:
+            row = db.execute("SELECT value FROM meta WHERE key = 'format_version'").fetchone()
+            if row and row[0] not in FORMATS:
+                raise Unavailable(f'library format {row[0]} is newer than this site reads ({", ".join(sorted(FORMATS))})')
+        for table, columns in REQUIRED.items():
+            if table not in tables:
+                raise Unavailable(f'the library has no {table} table')
+            have = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+            missing = columns - have
+            if missing:
+                raise Unavailable(f'the library\'s {table} table lacks {", ".join(sorted(missing))}')
+    except sqlite3.DatabaseError as error:
+        raise Unavailable(f'not a library: {error}') from error
+
+
+def connect(path: str, immutable: bool) -> sqlite3.Connection:
+    """A read-only connection that never writes to the file, not even a journal."""
+    uri = Path(os.path.realpath(path)).as_uri() + '?mode=ro' + ('&immutable=1' if immutable else '')
+    try:
+        db = sqlite3.connect(uri, uri=True)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA query_only = ON')
+        db.execute(f'PRAGMA mmap_size = {MMAP_BYTES}')
+    except sqlite3.Error as error:
+        raise Unavailable(f'cannot open {path}: {error}') from error
+    return db
+
+
+def _immutable() -> bool:
+    return getattr(settings, 'RAREWORDS_IMMUTABLE', not settings.DEBUG)
+
+
+_local = threading.local()
+
+
+def _reader_class():
     try:
         from rarewords.store import Store
     except ImportError as error:
         raise Unavailable('the rarewords package is not installed') from error
-    version()  # raises Unavailable if the file is gone
-    store = Store(library_path())
-    try:
-        yield store
-    finally:
-        store.close()
+
+    class Reader(Store):
+        """The package's queries over a read-only connection that outlives a request.
+
+        Store's own constructor opens the file for writing and adds missing
+        columns; this one only takes a connection."""
+
+        def __init__(self, path: str, db: sqlite3.Connection):  # noqa: super().__init__ deliberately not called
+            self.path = Path(path)
+            self.db = db
+            self._sections = {}
+
+        def close(self) -> None:
+            pass  # kept for the next request; replaced when the release changes
+
+    return Reader
+
+
+def close() -> None:
+    """Drop this thread's connection (tests, and the benchmark's cold runs)."""
+    reader = getattr(_local, 'reader', None)
+    if reader is not None:
+        reader.db.close()
+    _local.reader = _local.version = None
+
+
+@contextmanager
+def open_store():
+    """The package's Store queries over this thread's read-only connection."""
+    Reader = _reader_class()
+    ver = version()  # raises Unavailable if the library is gone
+    if getattr(_local, 'reader', None) is None or _local.version != ver:
+        close()
+        path = library_path()
+        db = connect(path, _immutable())
+        try:
+            check_format(db)
+        except Unavailable:
+            db.close()
+            raise
+        _local.reader, _local.version = Reader(path, db), ver
+    yield _local.reader
+
+
+def clear_caches() -> None:
+    """Forget everything read from the library, in this process."""
+    from . import browse, wordpage
+    for module in (__import__(__name__, fromlist=['x']), browse, wordpage):
+        for value in vars(module).values():
+            if callable(getattr(value, 'cache_clear', None)):
+                value.cache_clear()
+    close()
 
 
 # ---------------------------------------------------------------- catalogue

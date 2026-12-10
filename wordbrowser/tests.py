@@ -114,6 +114,7 @@ class BrowserTests(TestCase):
     @classmethod
     def tearDownClass(cls):
         cls._settings.disable()
+        library.close()
         cls._dir.cleanup()
         super().tearDownClass()
 
@@ -383,6 +384,7 @@ class InstallCommandTests(SimpleTestCase):
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self._dir.cleanup)
+        self.addCleanup(library.clear_caches)  # runs first: closes the connection so the folder can go
         self.live = os.path.join(self._dir.name, 'live', 'library.sqlite')
 
     def run_install(self, source):
@@ -416,3 +418,124 @@ class InstallCommandTests(SimpleTestCase):
         self.assertTrue(os.path.islink(self.live))
         with self.settings(RAREWORDS_LIBRARY=self.live):
             self.assertEqual(len(library.catalogue()['books']), 3)
+
+    def make_release(self, name='r1'):
+        from io import StringIO
+
+        from django.core.management import call_command
+        source = os.path.join(self._dir.name, 'library.sqlite')
+        if not os.path.exists(source):
+            build_library(source)
+        out = os.path.join(self._dir.name, 'out')
+        call_command('rarewords_release', source, out, name=name, stdout=StringIO())
+        return os.path.join(out, name)
+
+    def test_release_folder_is_read_through_its_manifest(self):
+        release = self.make_release()
+        manifest = json.loads(open(os.path.join(release, 'manifest.json'), encoding='utf-8').read())
+        self.assertEqual(manifest['name'], 'r1')
+        self.assertEqual(manifest['totals'], {'works': 3})
+        self.assertEqual(len(manifest['files']['library']['sha256']), 64)
+        with self.settings(RAREWORDS_LIBRARY=release):
+            self.assertEqual(library.library_path(), os.path.join(os.path.realpath(release), 'library.sqlite'))
+            self.assertEqual(len(library.catalogue()['books']), 3)
+
+    def test_refuses_a_release_whose_file_does_not_match(self):
+        from django.core.management import CommandError
+        release = self.make_release()
+        manifest_path = os.path.join(release, 'manifest.json')
+        manifest = json.loads(open(manifest_path, encoding='utf-8').read())
+        manifest['files']['library']['sha256'] = '0' * 64
+        with open(manifest_path, 'w', encoding='utf-8') as handle:
+            json.dump(manifest, handle)
+        with self.assertRaisesMessage(CommandError, 'does not match its sha256'):
+            self.run_install(release)
+        # Nothing was left behind or made live: no release, no partial copy.
+        self.assertEqual(os.listdir(os.path.join(os.path.dirname(self.live), 'releases')), [])
+        self.assertFalse(os.path.lexists(self.live))
+
+    def test_refuses_a_release_with_an_unsafe_path(self):
+        from django.core.management import CommandError
+        release = self.make_release()
+        manifest_path = os.path.join(release, 'manifest.json')
+        manifest = json.loads(open(manifest_path, encoding='utf-8').read())
+        manifest['files']['library']['path'] = '../library.sqlite'
+        with open(manifest_path, 'w', encoding='utf-8') as handle:
+            json.dump(manifest, handle)
+        with self.assertRaisesMessage(CommandError, 'relative path'):
+            self.run_install(release)
+
+
+@unittest.skipUnless(HAVE_RAREWORDS, 'the rarewords package is not installed')
+class ReaderTests(TestCase):
+    """The site opens the library read-only, and refuses one it cannot read."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self._dir.cleanup)
+        self.addCleanup(library.clear_caches)
+        self.path = os.path.join(self._dir.name, 'library.sqlite')
+        build_library(self.path)
+
+    def snapshot(self):
+        return sorted((name, os.stat(os.path.join(self._dir.name, name)).st_mtime_ns,
+                       os.stat(os.path.join(self._dir.name, name)).st_size) for name in os.listdir(self._dir.name))
+
+    def test_reading_never_writes(self):
+        before = self.snapshot()
+        with self.settings(RAREWORDS_LIBRARY=self.path):
+            for url in (reverse('wordbrowser:index'), reverse('wordbrowser:words'), reverse('wordbrowser:books'),
+                        reverse('wordbrowser:book', args=['moby-dick']), reverse('wordbrowser:word', args=['leviathan'])):
+                self.assertEqual(self.client.get(url).status_code, 200, url)
+            with library.open_store() as store:
+                with self.assertRaises(Exception):
+                    store.db.execute("INSERT INTO meta VALUES ('x', 'y')")
+        self.assertEqual(self.snapshot(), before)  # no journal, no change to the file
+
+    def test_one_connection_per_thread(self):
+        with self.settings(RAREWORDS_LIBRARY=self.path):
+            with library.open_store() as first:
+                pass
+            with library.open_store() as second:
+                self.assertIs(first, second)
+                second.db.execute('SELECT 1')  # still open after the first request ended
+
+    def test_refuses_a_newer_format(self):
+        import sqlite3
+        db = sqlite3.connect(self.path)
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('format_version', '99')")
+        db.close()
+        with self.settings(RAREWORDS_LIBRARY=self.path):
+            with self.assertRaisesMessage(library.Unavailable, 'format 99'):
+                library.catalogue()
+            self.assertEqual(self.client.get(reverse('wordbrowser:index')).status_code, 503)
+
+    def test_refuses_a_library_missing_what_the_site_reads(self):
+        import sqlite3
+        db = sqlite3.connect(self.path)
+        with db:
+            db.execute('ALTER TABLE books DROP COLUMN same_as')
+        db.close()
+        with self.settings(RAREWORDS_LIBRARY=self.path):
+            with self.assertRaisesMessage(library.Unavailable, 'same_as'):
+                library.catalogue()
+
+
+@unittest.skipUnless(HAVE_RAREWORDS, 'the rarewords package is not installed')
+class BenchCommandTests(TestCase):
+    def test_runs_every_case(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(library.clear_caches)
+        path = os.path.join(directory.name, 'library.sqlite')
+        build_library(path)
+        out = StringIO()
+        call_command('rarewords_bench', path, runs=1, stdout=out)
+        text = out.getvalue()
+        for case in ('fresh worker: landing', 'words: last page', 'books: search', 'book: biggest (moby-dick)',
+                     'word: most books', 'api first uses', 'api suggest books'):
+            self.assertIn(case, text)
