@@ -9,7 +9,7 @@
 
 {% block rw_body %}
 <section class="mn-panel">
-  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">Rare words</a> / {{ book.title }}</p>
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:books' %}">&lsaquo; All books</a></p>
   <header class="mn-header">
     <h1>{{ book.title }}</h1>
     {% if book.subtitle %}<p class="mn-subhead">{{ book.subtitle }}</p>{% endif %}
@@ -18,31 +18,28 @@
   <p class="rw-meta">{{ book.rights }}</p>
 </section>
 
-<section class="mn-panel" id="rw-book">
-  <nav class="rw-tabs" role="tablist">
+<div class="rw-folder" id="rw-book">
+  <nav class="rw-ftabs" role="tablist">
     {% for tab in tabs %}
-    <button type="button" role="tab" class="rw-tab"
-            data-list="{{ tab.name }}" data-about="{{ tab.about }}"{% if tab.count == 0 %} disabled{% endif %}>
-      {{ tab.label }} <span class="rw-tab-count" data-count-for="{{ tab.name }}">{{ tab.count }}</span>
+    <button type="button" role="tab" class="rw-ftab rw-tab"
+            data-list="{{ tab.name }}" data-about="{{ tab.about }}"{% if tab.disabled %} disabled{% endif %}>
+      <span class="rw-ftab-label">{{ tab.label }}</span> <span class="rw-ftab-count" data-count-for="{{ tab.name }}">{{ tab.count }}</span>
     </button>
     {% endfor %}
   </nav>
-
-  <p class="rw-about" id="rw-about"></p>
-
-  <div class="mn-toolbar-row rw-rarity" id="rw-rarity">
-    <span class="mn-filter-label">Show</span>
-    <span class="mn-filters">
-      {% for value, label, about in presets %}
-      <a href="#" data-cutoff="{{ value }}" title="{{ about }}">{{ label }}</a>
-      {% endfor %}
-    </span>
-  </div>
-
-  <p class="rw-meta" id="rw-status">Loading&hellip;</p>
-  <div id="rw-entries" class="rw-entries" aria-live="polite"></div>
-  <p><button type="button" class="mn-btn" id="rw-more" hidden>Show more</button></p>
-</section>
+  <section class="mn-panel rw-fpanel">
+    <div class="rw-drawer">
+      <p class="rw-about" id="rw-about"></p>
+      <div class="mn-toolbar-row rw-rarity" id="rw-rarity">
+        <span class="mn-filter-label">Show</span>
+        <span class="rw-seg">{% for value, label, about in presets %}<a class="rw-seg-item" href="#" data-cutoff="{{ value }}" title="{{ about }}">{{ label }}</a>{% endfor %}</span>
+      </div>
+    </div>
+    <p class="rw-listhead" id="rw-status">Loading&hellip;</p>
+    <div id="rw-entries" class="rw-entries" aria-live="polite"></div>
+    <p><button type="button" class="mn-btn" id="rw-more" hidden>Show more</button></p>
+  </section>
+</div>
 
 <noscript>
   <section class="mn-panel"><p>This page needs JavaScript to show the word lists.</p></section>

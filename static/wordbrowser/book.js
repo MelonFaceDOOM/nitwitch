@@ -6,6 +6,9 @@
   const cfg = JSON.parse(document.getElementById('rw-config').textContent);
   const PAGE = 50;
   const CUTOFF_KEY = 'rarewords.cutoff.v1';
+  const WHAT = {
+    words: ['rare word', 'rare words'], phrases: ['phrase', 'phrases'], senses: ['old meaning', 'old meanings'],
+  };
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -187,10 +190,20 @@
     els.status.textContent = '';
     if (!lists[current]) return;
     const total = shown.length;
-    els.status.append('Showing ' + Math.min(rendered, total) + ' of ' + plural(total, 'entry', 'entries') + '.');
+    const what = WHAT[current] || ['entry', 'entries'];
+    const many = plural(total, what[0], what[1]);
+    els.status.append(rendered < total ? Math.min(rendered, total) + ' of ' + many : many);
     els.more.hidden = rendered >= total;
-    const count = document.querySelector('[data-count-for="' + current + '"]');
-    if (count) count.textContent = total;
+  }
+
+  // Every tab shows how many entries it holds at the current setting.
+  function updateCounts() {
+    for (const [name, info] of Object.entries(cfg.lists)) {
+      const count = document.querySelector('[data-count-for="' + name + '"]');
+      if (!count) continue;
+      const shown = cfg.scored.includes(name) ? info.shown[String(cutoff)] : info.count;
+      count.textContent = shown === undefined ? info.count : shown;
+    }
   }
 
   function draw() {
@@ -237,6 +250,7 @@
     cutoff = parseFloat(a.dataset.cutoff);
     try { localStorage.setItem(CUTOFF_KEY, String(cutoff)); } catch (e) { /* ignore */ }
     setCutoffLinks();
+    updateCounts();
     draw();
   });
   els.more.addEventListener('click', renderMore);
@@ -247,5 +261,6 @@
   }
 
   setCutoffLinks();
+  updateCounts();
   select(location.hash.slice(1) || 'words');
 })();

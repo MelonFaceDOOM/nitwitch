@@ -26,7 +26,9 @@ from django.utils.text import slugify
 LISTS = ('words', 'phrases', 'senses', 'derived', 'capitalised', 'unknown')
 # Lists filtered by the rarity control. "unknown" mostly has no score.
 SCORED = ('words', 'phrases', 'derived', 'capitalised')
-# Where the rarity control starts: words known by at most this share of people.
+# The rarity control's settings, and where it starts: words known by at most
+# this share of people. Entries with no score are always shown.
+CUTOFFS = (0.5, 0.7, 0.85, 0.95)
 DEFAULT_CUTOFF = 0.85
 # Sentences per request when reading an entry's other uses.
 PAGE_SIZE = 10
@@ -37,6 +39,8 @@ FIRST_BATCH = 60
 # notes still carry it; the name is a trademark and must not appear beside
 # the text. Sentences that mention it are dropped at display time.
 _TRADEMARK = re.compile(r'gutenberg', re.IGNORECASE)
+# Book addresses the site's own pages use.
+RESERVED_KEYS = frozenset({'api', 'books', 'credits', 'word', 'words'})
 # Where a long title's subtitle starts.
 _SUBTITLE = re.compile(r'\s*(?:;|\s/\s|\s:\s|:\s)\s*')
 
@@ -110,14 +114,18 @@ def _catalogue(ver: str) -> dict:
     with open_store() as store:
         books = store.books()
         counts = store.counts()
-        # Entries a reader sees at the default setting, for the book list.
-        at_default = {}
-        for book_id, bucket, n in store.db.execute(
-            'SELECT book_id, bucket, COUNT(*) FROM book_words WHERE known <= ? GROUP BY book_id, bucket',
-            (DEFAULT_CUTOFF,),
+        # How many entries a reader sees at each rarity setting (unscored
+        # entries always show), so every count on the site agrees with the list.
+        sums = ', '.join('SUM(known IS NULL OR known <= ?)' for _ in CUTOFFS)
+        by_cutoff = {}
+        for book_id, bucket, *ns in store.db.execute(
+            f'SELECT book_id, bucket, {sums} FROM book_words GROUP BY book_id, bucket', CUTOFFS,
         ):
-            at_default[(book_id, bucket)] = n
+            by_cutoff[(book_id, bucket)] = dict(zip(CUTOFFS, ns))
     from rarewords.store import BUCKETS
+
+    def shown(book_id, name):
+        return by_cutoff.get((book_id, BUCKETS.index(name)), dict.fromkeys(CUTOFFS, 0))
 
     visible = []
     for book in books:
@@ -137,9 +145,8 @@ def _catalogue(ver: str) -> dict:
             'rights': rights_line(book),
             'tokens': book['stats'].get('tokens', 0),
             'counts': counts.get(book['slug'], {}),
-            'at_default': {
-                name: at_default.get((book['id'], BUCKETS.index(name)), 0) for name in ('words', 'phrases')
-            },
+            'by_cutoff': {name: shown(book['id'], name) for name in SCORED},
+            'at_default': {name: shown(book['id'], name)[DEFAULT_CUTOFF] for name in ('words', 'phrases')},
         })
 
     # Readable addresses: the short title, then the author if two books share
@@ -149,12 +156,13 @@ def _catalogue(ver: str) -> dict:
         by_title.setdefault(_url_key(book['title']), []).append(book)
     for key, group in by_title.items():
         for book in group:
-            book['key'] = key if len(group) == 1 else _url_key(f"{book['title']} {book['surname']}")
+            alone = len(group) == 1 and key not in RESERVED_KEYS
+            book['key'] = key if alone else _url_key(f"{book['title']} {book['surname']}")
     seen: dict[str, int] = {}
     for book in visible:
         seen[book['key']] = seen.get(book['key'], 0) + 1
     for book in visible:
-        if seen[book['key']] > 1:
+        if seen[book['key']] > 1 or book['key'] in RESERVED_KEYS:
             book['key'] = f"{book['key']}-{book['slug'].lower()}"
 
     visible.sort(key=lambda b: (b['title'].lower().removeprefix('the ').removeprefix('a '), b['slug']))

@@ -258,6 +258,16 @@ book of a library built offline by the `rarewords` package (a private repo,
 MelonFaceDOOM/rarewords). The site only reads the library: one SQLite file,
 replaced as a whole when books are added. Nothing about it is in Postgres.
 
+- Pages:
+  - `/rarewords/`: the library's numbers, a word finder and a book finder (suggestions as you type, from `api/suggest/`), a word of the day, and short lists to explore.
+  - `/rarewords/words/`: every headword, phrase and old meaning, searched and paged on the server.
+  - `/rarewords/books/`: every book.
+  - `/rarewords/<book>/` and `/rarewords/word/<word>/`: one book, one word.
+- Book addresses never take the site's own names (`words`, `books`, `credits`, `word`, `api`).
+- **First visit after a new library or a restart:**
+  - Each worker builds its whole-library lists, which takes a few seconds.
+  - Every request after that is served from memory.
+  - The word of the day is chosen by date, so everyone sees the same word all day.
 - `RAREWORDS_LIBRARY` (in `.env`; default `/mnt/md0/rarewords/library.sqlite`)
   is the path the site reads. On the server it is a symlink to a dated copy.
 - If the file or the package is missing, `/rarewords/` answers 503 and the

@@ -9,7 +9,7 @@
 
 {% block rw_body %}
 <section class="mn-panel">
-  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">Rare words</a> / {{ word.lemma }}</p>
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">&lsaquo; Rare words</a></p>
   <header class="mn-header wp-head">
     <h1>{{ word.lemma }}</h1>
     {% for label in word.labels %}<span class="rw-tag">{{ label }}</span>{% endfor %}

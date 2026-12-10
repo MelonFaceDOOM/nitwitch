@@ -1,0 +1,54 @@
+{% extends "wordbrowser/base_rw.html" %}
+
+{% block title %}{% if found.query %}“{{ found.query }}” — {% endif %}Words — Rare words — Nitwitch{% endblock %}
+
+{% block rw_body %}
+<section class="mn-panel">
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">&lsaquo; Rare words</a></p>
+  <header class="mn-header">
+    <h1>Words</h1>
+    <p class="mn-subhead">Every rare word, phrase and old meaning in the library, and how many books use it.</p>
+  </header>
+</section>
+
+<div class="rw-folder">
+  <nav class="rw-ftabs" aria-label="Lists">
+    {% for tab in tabs %}
+    <a class="rw-ftab{% if tab.active %} is-active{% endif %}" href="{{ tab.url }}"{% if tab.active %} aria-current="page"{% endif %}>
+      <span class="rw-ftab-label">{{ tab.label }}</span> <span class="rw-ftab-count">{{ tab.count }}</span></a>
+    {% endfor %}
+  </nav>
+  <section class="mn-panel rw-fpanel">
+    <div class="rw-drawer">
+      <p class="rw-about">{{ about }}</p>
+      <form class="mn-toolbar-row rw-tools" method="get" role="search">
+        {% if found.tab != 'words' %}<input type="hidden" name="list" value="{{ found.tab }}">{% endif %}
+        {% if found.sort != 'books' %}<input type="hidden" name="sort" value="{{ found.sort }}">{% endif %}
+        <label class="mn-sr-only" for="rw-q">Starts with</label>
+        <input class="mn-input rw-tools-input" id="rw-q" name="q" type="search" value="{{ found.query }}"
+               placeholder="Starts with…" autocomplete="off" spellcheck="false">
+        <span class="mn-filter-label">Sort</span>
+        <span class="rw-seg">{% for s in sorts %}<a class="rw-seg-item{% if s.active %} is-active{% endif %}" href="{{ s.url }}">{{ s.label }}</a>{% endfor %}</span>
+      </form>
+      <p class="rw-az">{% for l in letters %}<a href="{{ l.url }}"{% if l.active %} class="is-active" aria-current="true"{% endif %}>{{ l.letter }}</a>{% endfor %}</p>
+    </div>
+    <p class="rw-listhead">
+      <span>{% if found.total %}{% if found.pages > 1 %}{{ found.first }}–{{ found.last }} of {% endif %}{{ found.total_fmt }} {{ what }}{% if found.query %} starting with “{{ found.query }}”{% endif %}{% else %}No {{ what }}{% if found.query %} starting with “{{ found.query }}”{% endif %}{% endif %}</span>
+    </p>
+    <div class="rw-rows">
+      {% for row in found.rows %}
+      <article class="rw-row">
+        <p class="rw-row-head">
+          <a class="rw-word" href="{% url 'wordbrowser:word' row.lemma %}">{{ row.lemma }}</a>
+          {% if row.phrase %}<span class="rw-tag">phrase</span>{% endif %}
+          {% if row.known is not None %}<span class="rw-known" title="Share of people who know this word">known by {% widthratio row.known 1 100 %}%</span>{% endif %}
+          <span class="rw-row-n">{{ row.books }} book{{ row.books|pluralize }} &middot; {{ row.uses }} use{{ row.uses|pluralize }}</span>
+        </p>
+        {% if row.gloss %}<p class="rw-row-gloss">{{ row.gloss }}</p>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% include "wordbrowser/_pager.html" %}
+  </section>
+</div>
+{% endblock %}

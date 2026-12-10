@@ -5,13 +5,14 @@ import json
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import cache_control
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import condition, require_GET
 
 from guard.limits import rate_limit
 
-from . import library, wordpage
+from . import browse, library, wordpage
 
 # The library only changes on deploy, and every API address carries its
 # version (?v=), so responses can be cached hard.
@@ -30,12 +31,12 @@ LIST_INFO = {
 # The lists the book page offers. The API still serves the others
 # (derived, capitalised, unknown); the page no longer links them.
 SHOWN_LISTS = ('words', 'phrases', 'senses')
-PRESETS = [
-    (0.5, 'Hardest', 'known by at most half of people'),
-    (0.7, 'Harder', 'known by at most 70% of people'),
-    (0.85, 'Most', 'known by at most 85% of people'),
-    (0.95, 'All', 'every word the analysis kept'),
-]
+PRESETS = list(zip(library.CUTOFFS, ('Hardest', 'Harder', 'Most', 'All'), (
+    'known by at most half of people',
+    'known by at most 70% of people',
+    'known by at most 85% of people',
+    'every word the analysis kept',
+)))
 
 
 def _unavailable(request, as_json=False):
@@ -51,21 +52,98 @@ def _etag(request, *args, **kwargs):
         return None
 
 
+def _suggest_config(ver):
+    return {'version': ver, 'urls': {
+        'words': reverse('wordbrowser:api_suggest', args=['words']),
+        'books': reverse('wordbrowser:api_suggest', args=['books']),
+        'word': reverse('wordbrowser:word', args=['LEMMA']),
+        'book': reverse('wordbrowser:book', args=['KEY']),
+        'allWords': reverse('wordbrowser:words'),
+        'allBooks': reverse('wordbrowser:books'),
+    }}
+
+
 @require_GET
 @cache_control(public=True, max_age=PAGE_MAX_AGE)
 def index(request):
     try:
-        books = library.catalogue()['books']
+        ver = library.version()
+        overview = browse.overview()
+        day = browse.word_of_the_day(timezone.localdate())
     except library.Unavailable:
         return _unavailable(request)
-    total = {
-        'books': len(books),
-        'words': sum(b['counts'].get('words', 0) for b in books),
-    }
     return render(request, 'wordbrowser/index.html', {
-        'books': books,
-        'total': total,
-        'cutoff_percent': round(library.DEFAULT_CUTOFF * 100),
+        'overview': overview,
+        'day': day,
+        'config': _suggest_config(ver),
+    })
+
+
+def _query_url(request, **changes):
+    """This page's address with some parameters changed (None drops one)."""
+    params = request.GET.copy()
+    for name, value in changes.items():
+        if value in (None, ''):
+            params.pop(name, None)
+        else:
+            params[name] = value
+    if 'page' not in changes:
+        params.pop('page', None)  # any other change starts again at page 1
+    encoded = params.urlencode()
+    return request.path + ('?' + encoded if encoded else '')
+
+
+def _pager(request, found):
+    return {
+        'prev': _query_url(request, page=found['page'] - 1 if found['page'] > 2 else None)
+        if found['page'] > 1 else None,
+        'next': _query_url(request, page=found['page'] + 1) if found['page'] < found['pages'] else None,
+    }
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def words(request):
+    try:
+        found = browse.words(request.GET.get('q'), request.GET.get('list', 'words'),
+                             request.GET.get('sort', 'books'), browse.page_number(request.GET.get('page')))
+        overview = browse.overview()
+    except library.Unavailable:
+        return _unavailable(request)
+    tab = found['tab']
+    return render(request, 'wordbrowser/words.html', {
+        'found': found,
+        'about': browse.WORD_TABS[tab][1],
+        'tabs': [{'name': name, 'label': label, 'count': overview['fmt'][name], 'active': name == tab,
+                  'url': _query_url(request, list=None if name == 'words' else name)}
+                 for name, (label, _) in browse.WORD_TABS.items()],
+        'sorts': [{'label': label, 'active': name == found['sort'],
+                   'url': _query_url(request, sort=None if name == 'books' else name)}
+                  for name, label in browse.WORD_SORTS.items() if not (tab == 'senses' and name == 'rarest')],
+        'letters': [{'letter': c.upper(), 'url': _query_url(request, q=c), 'active': found['query'] == c}
+                    for c in 'abcdefghijklmnopqrstuvwxyz'],
+        'what': browse.WORD_TABS[tab][0].lower(),
+        'pager': _pager(request, found),
+    })
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def books(request):
+    try:
+        found = browse.books(request.GET.get('q'), request.GET.get('sort', 'title'),
+                             request.GET.get('written', ''), browse.page_number(request.GET.get('page')))
+    except library.Unavailable:
+        return _unavailable(request)
+    return render(request, 'wordbrowser/books.html', {
+        'found': found,
+        'sorts': [{'label': label, 'active': name == found['sort'],
+                   'url': _query_url(request, sort=None if name == 'title' else name)}
+                  for name, label in browse.BOOK_SORTS.items()],
+        'centuries': [{'label': 'All', 'active': not found['written'], 'url': _query_url(request, written=None)}] + [
+            {'label': c, 'active': c == found['written'], 'url': _query_url(request, written=c)}
+            for c in found['centuries']],
+        'pager': _pager(request, found),
     })
 
 
@@ -81,15 +159,21 @@ def book(request, key):
         raise Http404('No such book.')
     if not canonical:
         return redirect('wordbrowser:book', key=found['key'], permanent=True)
+    def shown(name, cutoff=library.DEFAULT_CUTOFF):
+        if name in found['by_cutoff']:
+            return found['by_cutoff'][name][cutoff]
+        return found['counts'].get(name, 0)
+
     tabs = [
-        {'name': name, 'label': LIST_INFO[name][0], 'about': LIST_INFO[name][1],
-         'count': found['counts'].get(name, 0)}
+        {'name': name, 'label': LIST_INFO[name][0], 'about': LIST_INFO[name][1], 'count': shown(name),
+         'disabled': not found['counts'].get(name, 0)}
         for name in SHOWN_LISTS
     ]
     config = {
         'book': found['key'],
         'version': ver,
-        'lists': {t['name']: {'count': t['count'], 'label': t['label']} for t in tabs},
+        'lists': {t['name']: {'count': found['counts'].get(t['name'], 0), 'label': t['label'],
+                              'shown': {str(c): shown(t['name'], c) for c in library.CUTOFFS}} for t in tabs},
         'scored': list(library.SCORED),
         'cutoff': library.DEFAULT_CUTOFF,
         'presets': [{'value': v, 'label': label, 'about': about} for v, label, about in PRESETS],
@@ -177,6 +261,20 @@ def api_uses(request, key, name):
         return _unavailable(request, as_json=True)
     except (KeyError, ValueError):
         return JsonResponse({'error': 'not found'}, status=404)
+    return JsonResponse(data, json_dumps_params={'ensure_ascii': False})
+
+
+@_api
+def api_suggest(request, kind):
+    try:
+        if kind == 'words':
+            data = browse.suggest_words(request.GET.get('q'))
+        elif kind == 'books':
+            data = browse.suggest_books(request.GET.get('q'))
+        else:
+            return JsonResponse({'error': 'not found'}, status=404)
+    except library.Unavailable:
+        return _unavailable(request, as_json=True)
     return JsonResponse(data, json_dumps_params={'ensure_ascii': False})
 
 

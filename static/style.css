@@ -2143,51 +2143,80 @@ div.article-center {
   color: var(--mn-ink);
 }
 
-.rw-books .rw-book-title {
-  display: block;
-  font-size: var(--mn-body);
-}
-
-.rw-books tr[hidden] {
-  display: none;
-}
-
-/* the three lists */
-.rw-tabs {
+/* ---------------------------------------------- rare words: folder tabs
+   A list panel with tabs standing on its top edge. The active tab covers the
+   panel's top line under it, so the two read as one sheet; under the tabs a
+   tinted drawer holds what the list is and its controls, and a heading over a
+   double rule starts the list itself. */
+.rw-folder {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 13px;
-  margin-bottom: 13px;
+  flex-direction: column;
+  --rw-tint: color-mix(in srgb, var(--mn-accent) 7%, var(--main-background));
 }
-.rw-tab {
-  font: inherit;
-  font-size: var(--mn-body);
-  line-height: var(--mn-lh);
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 0;
+
+.rw-ftabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 52px;
+  padding-left: 13px;
+}
+
+.rw-ftab {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  height: 39px;
+  padding: 0 19px;
+  font: 18px/37px var(--sans);
   color: var(--mn-ink);
+  background: var(--mn-control-bg);
+  border: 1px solid var(--ink);
+  border-bottom: none;
+  text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.rw-tab.is-active {
-  border-bottom-color: var(--mn-accent);
+.rw-ftab.is-active {
+  height: 49px;
+  line-height: 46px;
+  margin-bottom: -3px; /* over the panel's top line */
+  background: var(--rw-tint);
+  border: 3px double var(--ink);
+  border-bottom: none;
+  font-weight: 600;
   color: var(--mn-accent);
 }
 
-.rw-tab:disabled {
+.rw-ftab:disabled {
   cursor: default;
   opacity: 0.45;
 }
 
-.rw-tab-count {
-  font-size: 12px;
+.rw-ftab-count {
+  font-size: 13px;
+  font-weight: 400;
   color: var(--muted);
 }
 
-/* what the current list holds: a tinted band one line tall per line of text,
-   set apart from the controls above and below it */
+.rw-fpanel {
+  padding-top: 0;
+}
+
+.rw-drawer {
+  margin: 0 -13px;
+  padding: 13px;
+  background: var(--rw-tint);
+  border-bottom: 1px solid var(--rule);
+}
+
+.rw-drawer .rw-about:has(+ .rw-rarity[hidden]),
+.rw-drawer > :last-child {
+  margin-bottom: 0;
+}
+
+/* what the current list holds: a tinted band one line tall per line of text */
 .rw-about {
   margin: 0 0 13px 0;
   padding: 0 13px;
@@ -2197,12 +2226,342 @@ div.article-center {
   box-shadow: inset 3px 0 0 var(--mn-accent);
 }
 
-.rw-rarity {
-  margin-bottom: 13px;
+/* the list starts here */
+.rw-listhead {
+  display: flex;
+  justify-content: space-between;
+  gap: 13px;
+  margin: 13px 0 0;
+  font: 600 12px/26px var(--sans);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 3px double var(--ink);
 }
 
-.rw-rarity[hidden] {
-  display: none;
+.rw-listhead + .rw-entries .rw-entry:first-child,
+.rw-listhead + .rw-rows .rw-row:first-child {
+  border-top: none;
+}
+
+/* a row of choices, one of them on */
+.rw-seg {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  outline: 1px solid var(--ink);
+  background: var(--mn-control-bg);
+}
+
+.rw .rw-seg-item {
+  padding: 0 13px;
+  line-height: 26px;
+  white-space: nowrap;
+  color: var(--mn-ink);
+  text-decoration: none;
+}
+
+.rw-seg-item + .rw-seg-item {
+  border-left: 1px solid var(--ink);
+}
+
+.rw .rw-seg-item.is-active {
+  background: var(--mn-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* the Words and Books pages' controls and rows */
+.rw .rw-tools-input {
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+
+.rw-az {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 13px 0 0;
+  line-height: 26px;
+}
+
+.rw-az a {
+  width: 26px;
+  font-size: 14px;
+  text-align: center;
+}
+
+.rw-az a.is-active {
+  background: var(--mn-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.rw-written {
+  margin: 13px 0 0;
+}
+
+.rw-row {
+  padding: 13px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.rw-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  margin: 0;
+  line-height: 26px;
+}
+
+.rw-row .rw-word,
+.rw-row-title {
+  font-size: 18px;
+  line-height: 26px;
+}
+
+.rw-row-n {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.rw-row-gloss {
+  margin: 0;
+  line-height: 26px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rw-row-by {
+  margin: 0;
+  font-size: 14px;
+  line-height: 26px;
+  color: var(--muted);
+}
+
+.rw-pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 13px;
+  border-top: 1px solid var(--rule);
+  line-height: 26px;
+}
+
+/* ---------------------------------------------- rare words: landing page */
+.rw-h2 {
+  margin: 0 0 13px;
+  font: 600 13px/26px var(--sans);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.rw-h3 {
+  margin: 0;
+  font: 600 16px/26px var(--sans);
+}
+
+/* the library in five numbers */
+.rw-stats {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin: 13px 0 0;
+  border-top: 1px solid var(--rule);
+}
+
+.rw-stats div {
+  padding-top: 13px;
+}
+
+.rw-stats div + div {
+  padding-left: 13px;
+  border-left: 1px solid var(--rule);
+}
+
+.rw-stats dt {
+  font: 22px/26px var(--sans);
+}
+
+.rw-stats dd {
+  margin: 0;
+  font-size: 14px;
+  line-height: 26px;
+  color: var(--muted);
+}
+
+/* the two finders */
+.rw-find {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 26px;
+}
+
+.rw-finder {
+  position: relative;
+  margin: 0;
+}
+
+.rw .rw-big-input {
+  width: 100%;
+  max-width: none;
+  height: 52px;
+  padding: 0 13px;
+  font-size: 18px;
+}
+
+.rw-suggest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 2px solid #000;
+  border-top: none;
+  background: var(--mn-control-bg);
+}
+
+.rw-suggest a,
+.rw-suggest-none {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 13px;
+  line-height: 26px;
+  text-decoration: none;
+}
+
+.rw-suggest a b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rw-suggest a.is-active,
+.rw-suggest a:hover {
+  background: color-mix(in srgb, var(--mn-accent) 12%, transparent);
+}
+
+.rw-suggest-kind {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rw-suggest-n {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.rw-suggest-none {
+  color: var(--muted);
+}
+
+.rw-suggest .rw-suggest-all a {
+  font-size: 14px;
+  color: var(--mn-accent);
+  text-decoration: underline;
+  border-top: 1px solid var(--rule);
+}
+
+.rw-finder-hint {
+  margin-top: 13px;
+}
+
+/* word of the day */
+.rw-day-date {
+  margin-left: 8px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.rw-day-word {
+  margin: 0;
+  font: 35px/52px var(--serif);
+}
+
+.rw-day-word .rw-known {
+  margin-left: 8px;
+  font-family: var(--sans);
+}
+
+.rw-day .rw-def {
+  margin: 0 0 13px;
+  font-size: 17px;
+}
+
+.rw-day-more {
+  margin: 13px 0 0;
+}
+
+/* three short lists */
+.rw-explore {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 26px;
+}
+
+.rw-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  line-height: 26px;
+}
+
+.rw-links a {
+  font-family: var(--serif);
+  font-size: 17px;
+}
+
+@media (max-width: 700px) {
+  /* each tab takes a third of the row, its count under its name */
+  .rw-ftabs {
+    gap: 4px;
+    padding-left: 0;
+  }
+  .rw-ftab,
+  .rw-ftab.is-active {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 0 4px;
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .rw-ftab-count {
+    line-height: 16px;
+  }
+  .rw-listhead span + span {
+    display: none;
+  }
+  .rw-row-n {
+    margin-left: 0;
+    width: 100%;
+  }
+  .rw-row-gloss {
+    white-space: normal;
+  }
+  .rw .rw-seg-item {
+    padding: 0 10px;
+  }
+  .rw-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rw-stats div:first-child {
+    grid-column: 1 / -1;
+  }
+  .rw-stats div:nth-child(even) {
+    padding-left: 0;
+    border-left: none;
+  }
+  .rw-find,
+  .rw-explore {
+    grid-template-columns: 1fr;
+  }
 }
 
 .rw-entries {

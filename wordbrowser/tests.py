@@ -128,7 +128,9 @@ class BrowserTests(TestCase):
         moby = books[0]
         self.assertEqual(moby['subtitle'], 'Or, The Whale')
         self.assertEqual(moby['year'], 1851)
-        self.assertEqual(moby['at_default'], {'words': 1, 'phrases': 1})  # ishmael (0.9) is above the cutoff
+        # ishmael (0.9) is above the default cutoff; dusk has no score, so it always shows.
+        self.assertEqual(moby['at_default'], {'words': 2, 'phrases': 1})
+        self.assertEqual(moby['by_cutoff']['words'], {0.5: 1, 0.7: 2, 0.85: 2, 0.95: 3})
 
     def test_rights_lines_never_name_gutenberg(self):
         rights = {b['key']: b['rights'] for b in library.catalogue()['books']}
@@ -138,9 +140,94 @@ class BrowserTests(TestCase):
     # ------------------------------------------------------------ pages
     def test_index(self):
         response = self.client.get(reverse('wordbrowser:index'))
-        self.assertContains(response, 'Moby Dick')
-        self.assertContains(response, reverse('wordbrowser:book', args=['poems-keats']))
-        self.assertNotContains(response, 'keats_poems-copy')
+        overview = response.context['overview']
+        self.assertEqual((overview['books'], overview['years']), (3, '1851'))
+        self.assertEqual((overview['words'], overview['phrases'], overview['senses']), (4, 1, 1))
+        self.assertEqual(overview['changed'], ['crew'])
+        self.assertContains(response, reverse('wordbrowser:words'))
+        self.assertContains(response, reverse('wordbrowser:books'))
+        self.assertNotContains(response, 'keats_poems')
+
+    def test_words_page(self):
+        response = self.client.get(reverse('wordbrowser:words'))
+        found = response.context['found']
+        # Most books, then most uses, first; the Keats copy counts once.
+        self.assertEqual([r['lemma'] for r in found['rows']], ['gossamer', 'leviathan', 'dusk', 'ishmael'])
+        self.assertEqual(found['rows'][0]['books'], 2)
+        self.assertContains(response, reverse('wordbrowser:word', args=['leviathan']))
+        found = self.client.get(reverse('wordbrowser:words'), {'q': 'lev'}).context['found']
+        self.assertEqual([r['lemma'] for r in found['rows']], ['leviathan'])
+        # One or two letters read the list kept in memory; longer queries the library's index.
+        found = self.client.get(reverse('wordbrowser:words'), {'q': 'L'}).context['found']
+        self.assertEqual([r['lemma'] for r in found['rows']], ['leviathan'])
+        found = self.client.get(reverse('wordbrowser:words'), {'sort': 'rarest'}).context['found']
+        self.assertEqual(found['rows'][0]['lemma'], 'gossamer')
+        found = self.client.get(reverse('wordbrowser:words'), {'list': 'senses'}).context['found']
+        self.assertEqual(found['rows'][0]['gloss'], 'a band of people')
+        found = self.client.get(reverse('wordbrowser:words'), {'list': 'nope', 'sort': 'nope', 'page': 'x'}).context['found']
+        self.assertEqual((found['tab'], found['sort'], found['page']), ('words', 'books', 1))
+
+    def test_words_paging(self):
+        from . import browse
+        with self.settings():
+            old = browse.PAGE
+            browse.PAGE = 3
+            try:
+                response = self.client.get(reverse('wordbrowser:words'), {'sort': 'az', 'page': 2})
+            finally:
+                browse.PAGE = old
+        found = response.context['found']
+        self.assertEqual((found['page'], found['pages'], found['first'], found['last']), (2, 2, 4, 4))
+        self.assertEqual(response.context['pager']['prev'], reverse('wordbrowser:words') + '?sort=az')
+        self.assertIsNone(response.context['pager']['next'])
+
+    def test_books_page(self):
+        response = self.client.get(reverse('wordbrowser:books'))
+        self.assertEqual([r['key'] for r in response.context['found']['rows']], ['moby-dick', 'poems-dickinson', 'poems-keats'])
+        moby = response.context['found']['rows'][0]
+        self.assertEqual((moby['words'], moby['phrases'], moby['senses']), (2, 1, 1))
+        self.assertNotContains(response, 'keats_poems')
+        found = self.client.get(reverse('wordbrowser:books'), {'q': 'keats'}).context['found']
+        self.assertEqual([r['key'] for r in found['rows']], ['poems-keats'])
+        found = self.client.get(reverse('wordbrowser:books'), {'written': '1800s'}).context['found']
+        self.assertEqual([r['key'] for r in found['rows']], ['moby-dick'])
+        found = self.client.get(reverse('wordbrowser:books'), {'sort': 'author'}).context['found']
+        self.assertEqual([r['key'] for r in found['rows']], ['poems-dickinson', 'poems-keats', 'moby-dick'])
+
+    def test_suggest(self):
+        response = self.client.get(reverse('wordbrowser:api_suggest', args=['words']), {'q': ' Go '})
+        data = json.loads(response.content)
+        self.assertEqual((data['query'], data['total']), ('go', 1))
+        self.assertEqual(data['rows'][0]['lemma'], 'gossamer')
+        data = json.loads(self.client.get(reverse('wordbrowser:api_suggest', args=['books']), {'q': 'melville'}).content)
+        self.assertEqual([r['key'] for r in data['rows']], ['moby-dick'])
+        data = json.loads(self.client.get(reverse('wordbrowser:api_suggest', args=['words']), {'q': ''}).content)
+        self.assertEqual(data['rows'], [])
+        self.assertEqual(self.client.get(reverse('wordbrowser:api_suggest', args=['nope'])).status_code, 404)
+
+    def test_word_of_the_day(self):
+        import datetime
+
+        from . import browse
+        old = browse.DAY_MIN_BOOKS, browse.DAY_MAX_KNOWN
+        browse.DAY_MIN_BOOKS, browse.DAY_MAX_KNOWN = 1, 0.7
+        try:
+            browse._pool.cache_clear()
+            browse._word_of_the_day.cache_clear()
+            day = browse.word_of_the_day(datetime.date(2026, 12, 10))
+        finally:
+            browse.DAY_MIN_BOOKS, browse.DAY_MAX_KNOWN = old
+            browse._pool.cache_clear()
+            browse._word_of_the_day.cache_clear()
+        # gossamer (0.5) and leviathan (0.6) qualify; either way the sentence has the word marked.
+        self.assertIn(day['lemma'], ('gossamer', 'leviathan'))
+        self.assertEqual(day['hit'].lower().rstrip('s'), day['lemma'])
+        self.assertNotIn('Gutenberg', day['before'] + day['hit'] + day['after'])
+
+    def test_reserved_keys(self):
+        self.assertTrue(library.RESERVED_KEYS >= {'words', 'books'})
+        keys = {b['key'] for b in library.catalogue()['books']}
+        self.assertFalse(keys & library.RESERVED_KEYS)
 
     def test_book_page(self):
         response = self.client.get(reverse('wordbrowser:book', args=['moby-dick']))
@@ -149,6 +236,8 @@ class BrowserTests(TestCase):
         self.assertNotContains(response, 'Gutenberg')
         config = response.context['config']
         self.assertEqual(config['lists']['words']['count'], 3)
+        self.assertEqual(config['lists']['words']['shown'], {'0.5': 1, '0.7': 2, '0.85': 2, '0.95': 3})
+        self.assertEqual([t['count'] for t in response.context['tabs']], [2, 1, 1])
         self.assertEqual(set(config['lists']), {'words', 'phrases', 'senses'})
         self.assertEqual(config['urls']['word'], reverse('wordbrowser:word', args=['LEMMA']))
         self.assertNotContains(response, 'Not in the dictionary')
@@ -276,6 +365,10 @@ class MissingLibraryTests(TestCase):
     @override_settings(RAREWORDS_LIBRARY=os.path.join(tempfile.gettempdir(), 'no-such-library.sqlite'))
     def test_unavailable(self):
         self.assertEqual(self.client.get(reverse('wordbrowser:index')).status_code, 503)
+        self.assertEqual(self.client.get(reverse('wordbrowser:words')).status_code, 503)
+        self.assertEqual(self.client.get(reverse('wordbrowser:books')).status_code, 503)
+        response = self.client.get(reverse('wordbrowser:api_suggest', args=['words']), {'q': 'a'})
+        self.assertEqual(response.status_code, 503)
         self.assertEqual(self.client.get(reverse('wordbrowser:book', args=['x'])).status_code, 503)
         self.assertEqual(self.client.get(reverse('wordbrowser:word', args=['x'])).status_code, 503)
         response = self.client.get(reverse('wordbrowser:api_list', args=['x', 'words']))
