@@ -241,14 +241,24 @@ def books(query: str, sort: str, written: str, page: int, kind: str = '') -> dic
     return _books(library.version(), query, sort, century, kind if kind in BOOK_KINDS else '', page)
 
 
-def suggest_books(query: str) -> dict:
-    query = clean_query(query)
-    if not any(char.isalnum() for char in query):
-        return {'query': '', 'total': 0, 'rows': []}
+SUGGESTIONS_CACHED = 1024  # queries a worker remembers: the common prefixes ("t", "th", "the") are typed over and over
+
+
+@functools.lru_cache(maxsize=SUGGESTIONS_CACHED)
+def _suggest_books(ver: str, query: str) -> dict:
     with library.open_store() as store:
         total, found = store.book_list(query, limit=SUGGEST)
         rows = _book_rows(store, found)
     return {'query': query, 'total': total, 'rows': rows}
+
+
+def suggest_books(query: str) -> dict:
+    """The first few books matching `query`, and how many match. A search that matches most of the
+    library counts tens of thousands of books (50–75 ms at full size), so results are kept."""
+    query = clean_query(query)
+    if not any(char.isalnum() for char in query):
+        return {'query': '', 'total': 0, 'rows': []}
+    return _suggest_books(library.version(), query)
 
 
 # ------------------------------------------------------------------ progress
