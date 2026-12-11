@@ -26,23 +26,30 @@
   {% include "wordbrowser/_chart.html" with chart=word.rare.chart sized_by="its uses in that meaning" label="Books that list the word, by year and meaning" %}
 </section>
 {% endif %}
+{% if word.rare.groups %}
 <section class="mn-panel" id="meanings">
   <h2 class="wp-h2">Meanings in these books</h2>
-  {% if word.rare.listed < word.rare.books %}<p class="rw-meta">Meanings for the {{ word.rare.listed }} books that use it most, of {{ word.rare.books }}. <a href="#books">Every book</a> is listed below.</p>{% endif %}
+  {% if word.rare.listed < word.rare.with_text %}<p class="rw-meta">Meanings for the {{ word.rare.listed }} books with text that use it most, of {{ word.rare.with_text }}. <a href="#books">Every book</a> is listed below.</p>
+  {% elif word.rare.by_counts %}<p class="rw-meta">Books known only by word counts have no sentences to judge, so they are only under <a href="#books">Books</a>.</p>{% endif %}
   {% include "wordbrowser/_meanings.html" with section=word.rare uses_word="use" %}
   <p class="rw-meta wp-note">Each use was matched to one of the dictionary’s definitions by a language model, so a book that uses two meanings is listed under both.
   {% if word.rare.some %}In {{ word.rare.some }} book{{ word.rare.some|pluralize }} only a sample of uses was checked.{% endif %}
   {% if word.rare.first %}In {{ word.rare.first }} book{{ word.rare.first|pluralize }} the meaning was judged from one use, so the whole book is under it.{% endif %}
+  {% if word.rare.record %}{{ word.rare.record }} book{{ word.rare.record|pluralize }} {{ word.rare.record|pluralize:"was,were" }} given the definition the word has in most books, without a sentence being judged.{% endif %}
+  {% if word.rare.unchecked %}{{ word.rare.unchecked }} book{{ word.rare.unchecked|pluralize }} {{ word.rare.unchecked|pluralize:"has,have" }} not been checked yet and {{ word.rare.unchecked|pluralize:"is,are" }} under the dictionary’s general definition.{% endif %}
   Sentences marked “uncertain” could be read more than one way.</p>
 </section>
+{% endif %}
 {% endif %}
 
 {% if books %}
 <section class="mn-panel" id="books">
   <h2 class="wp-h2">Books</h2>
   <div class="mn-toolbar-row"><span class="mn-filter-label">Sort</span>
-    <span class="rw-seg">{% for s in book_sorts %}<a class="rw-seg-item{% if s.active %} is-active{% endif %}" href="{{ s.url }}">{{ s.label }}</a>{% endfor %}</span></div>
-  <p class="rw-listhead"><span>{% if books.pages > 1 %}{{ books.first }}–{{ books.last }} of {% endif %}{{ books.total_fmt }} book{{ books.total|pluralize }}</span></p>
+    <span class="rw-seg">{% for s in book_sorts %}<a class="rw-seg-item{% if s.active %} is-active{% endif %}" href="{{ s.url }}">{{ s.label }}</a>{% endfor %}</span>
+    <span class="mn-filter-label">Show</span>
+    <span class="rw-seg">{% for k in book_kinds %}<a class="rw-seg-item{% if k.active %} is-active{% endif %}" href="{{ k.url }}">{{ k.label }}</a>{% endfor %}</span></div>
+  <p class="rw-listhead"><span>{% if books.pages > 1 %}{{ books.first }}–{{ books.last }} of {% endif %}{{ books.total_fmt }} book{{ books.total|pluralize }}{% if books.kind == 'text' %} with text{% elif books.kind == 'counts' %} known by word counts{% endif %}</span></p>
   <div class="rw-rows">
     {% for row in books.rows %}
     <article class="rw-row">

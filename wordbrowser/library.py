@@ -45,6 +45,7 @@ PAGE_SIZE = 10
 FIRST_BATCH = 60
 # Entries in one page of a book's list.
 LIST_PAGE = 50
+PAGES_SHOWN = 30       # scan pages listed for a word in a book known by word counts
 # Book records kept per worker (a book page and its API calls ask for the same one).
 BOOKS_CACHED = 2048
 
@@ -132,6 +133,24 @@ def clear_caches() -> None:
 
 
 @functools.lru_cache(maxsize=4)
+def _progress(ver: str) -> dict:
+    with open_store() as store:
+        found = store.progress()
+        if found is None:
+            # A release made before releases counted this: count it here, the package's way. Fine for
+            # a small release; a large one carries its own count, so no worker adds up every book.
+            from rarewords.release import progress_of
+            found = {'as_of': None, 'sources': progress_of(store.db), 'pipeline': None}
+    return found
+
+
+def progress() -> dict:
+    """How far the library's books have been checked, by source, and what is still to come
+    (``Reader.progress()``'s shape)."""
+    return _progress(version())
+
+
+@functools.lru_cache(maxsize=4)
 def _totals(ver: str) -> dict:
     with open_store() as store:
         return store.totals()
@@ -163,13 +182,48 @@ def rights_line(book: dict) -> str:
         return 'Text: public domain in the USA. Standard Ebooks edition, released under CC0.'
     if book['source'] == 'gutenberg':
         return 'Text: public domain in the USA.'
+    if book.get('kind') == 'counts':
+        return 'Word counts: HathiTrust Research Center Extracted Features, CC BY 4.0. ' + HATHI_VIEW[hathi_view(book)][1]
     return book['rights'] or ''
+
+
+# What HathiTrust shows of a volume, by its rights code: (view, said on the book page).
+HATHI_VIEW = {
+    'full': ('full', 'HathiTrust shows the scanned pages.'),
+    'us': ('us', 'HathiTrust shows the scanned pages to readers in the USA.'),
+    'search': ('search', 'The book is in copyright: HathiTrust shows only which pages a word is on.'),
+}
+
+
+def hathi_view(book: dict) -> str:
+    rights = (book.get('rights') or '').strip().lower()
+    if rights in ('pd', 'cc-zero', 'cc-by-4.0', 'cc-by-3.0') or rights.startswith('cc-'):
+        return 'full'
+    if rights == 'pdus':
+        return 'us'
+    return 'search'   # ic, und, op and anything not known
+
+
+def hathi_urls(htid: str) -> dict:
+    """Addresses at HathiTrust for one volume: the volume, a scan page (SEQ) and a search in it (WORD)."""
+    from urllib.parse import quote
+    volume = quote(htid, safe='')
+    return {
+        'volume': f'https://babel.hathitrust.org/cgi/pt?id={volume}',
+        'page': f'https://babel.hathitrust.org/cgi/pt?id={volume}&seq=SEQ',
+        'search': f'https://babel.hathitrust.org/cgi/pt/search?q1=WORD&id={volume}',
+    }
 
 
 def year_of(book: dict) -> int | None:
     """The year a reader sees: of the English text where that differs, else of the work."""
     year = book.get('text_year') or book.get('year')
     return year if year and year < 9999 else None
+
+
+def year_text(year: int) -> str:
+    """A year as a reader writes it: 1851, or 416 BC."""
+    return f'{-year} BC' if year < 0 else str(year)
 
 
 def book_record(book: dict, counts: dict | None = None) -> dict:
@@ -189,6 +243,9 @@ def book_record(book: dict, counts: dict | None = None) -> dict:
         'rights': rights_line(book),
         'htid': book.get('htid'),
     }
+    record['when'] = (('c. ' if record['approximate'] else '') + year_text(record['year'])) if record['year'] else ''
+    if record['kind'] == 'counts' and record['htid']:
+        record['hathi'] = {'view': hathi_view(book), **hathi_urls(record['htid'])}
     if counts is not None:
         record['counts'] = {name: entry['entries'] for name, entry in counts.items()}
         record['by_cutoff'] = {
@@ -229,7 +286,10 @@ def _definition(word: dict) -> dict | None:
     """Which definition to show (PROJECT_SUMMARY, "Display rules")."""
     fitted = word.get('definition') or {}
     if fitted.get('n', 0) > 0 and fitted.get('gloss'):
-        return {'text': fitted['gloss'], 'fitted': True, 'of': fitted.get('of')}
+        found = {'text': fitted['gloss'], 'fitted': True, 'of': fitted.get('of')}
+        if fitted.get('by') == 'record':
+            found['usual'] = True  # from the word's record in other books: no sentence here was judged
+        return found
     if word.get('gloss'):
         return {'text': word['gloss'], 'fitted': False, 'of': None}
     return None
@@ -254,6 +314,8 @@ def _word_entry(word: dict, name: str) -> dict:
         'definition': _definition(word),
         'places': word['places'] if word.get('places') is not None else len(word['occurrences'] or ()),
         'first': _first(word),
+        # A book known by word counts: the scan pages the word is on, [sequence, uses], first PAGES_SHOWN.
+        'pages': [list(p) for p in sorted(word['pages'])[:PAGES_SHOWN]] if word.get('pages') else None,
     }
 
 

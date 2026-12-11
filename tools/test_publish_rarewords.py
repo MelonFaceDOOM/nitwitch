@@ -6,6 +6,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import re
 import subprocess
 import sys
@@ -318,3 +319,219 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# ------------------------------------------------------------------ release folders
+
+LIBDIR = f'{HOME}/rarewords-library'
+LINK = f'{LIBDIR}/current'
+
+
+class ReleaseServer:
+    """A fake server for release folders: files by path, each (sha256, bytes)."""
+
+    def __init__(self):
+        self.files: dict[str, tuple[str, int]] = {}
+        self.manifests: dict[str, str] = {}      # folder -> manifest.json text
+        self.live = None                         # folder the symlink points at
+        self.setting = LINK
+        self.can_move = True
+        self.free = 10 ** 12
+        self.corrupt = False
+        self.log, self.sent, self.linked, self.installs, self.restarts = [], [], [], 0, 0
+        self.stamp = OLD
+        self.head = OLD
+        self.order = []                          # 'install' and 'reload', as they happen
+
+    def __call__(self, argv, stdout=None, stderr=None, text=None, cwd=None):
+        if Path(argv[0]).stem == 'scp':
+            local, dest = Path(cwd) / argv[-2], argv[-1].split(':', 1)[1]
+            data = local.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            self.files[dest] = ('d' * 64 if self.corrupt else sha, len(data))
+            if dest.endswith('manifest.json.part'):
+                self.manifests[dest] = data.decode()
+            self.sent.append(dest)
+            self.log.append(f'scp {dest}')
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        cmd = argv[-1]
+        self.log.append(cmd)
+        rc, out = self.answer(cmd)
+        return subprocess.CompletedProcess(argv, rc, out, '')
+
+    def answer(self, cmd):
+        if cmd == 'printf %s "$HOME"':
+            return 0, HOME
+        if 'ps -o user=' in cmd:
+            return 0, 'yes\n'
+        if 'rarewords_install --help' in cmd:
+            return 0, 'yes\n' if self.can_move else 'no\n'
+        if m := re.fullmatch(r'if test -[fxd] (\S+); then echo yes; else echo no; fi', cmd):
+            return 0, 'yes\n'
+        if 'print(settings.RAREWORDS_LIBRARY)' in cmd:
+            return 0, self.setting + '\n'
+        if cmd.startswith('f=$(readlink -f') and 'manifest.json' in cmd:
+            return 0, self.manifests.get(self.live, '') if self.live else ''
+        if cmd.startswith('readlink -f'):
+            return 0, (self.live or '') + '\n'
+        if 'df -B1' in cmd:
+            return 0, f'{self.free}\n'
+        if cmd.endswith('rev-parse HEAD'):
+            return 0, self.head + '\n'
+        if cmd.startswith('cat ') and pr.STAMP in cmd:
+            return 0, self.stamp + '\n'
+        if 'status --porcelain' in cmd or cmd.endswith('fetch --quiet origin'):
+            return 0, ''
+        if re.search(r'rev-parse --verify --quiet (\w+)\^\{commit\}', cmd):
+            return 0, NEW + '\n'
+        if m := re.search(r'merge --ff-only --quiet (\w+)$', cmd):
+            self.head = m[1]
+            return 0, ''
+        if 'pip install' in cmd or 'import rarewords.reader' in cmd:
+            return 0, ''
+        if cmd.startswith('pid=$(systemctl show -p MainPID'):
+            self.restarts += 1
+            self.order.append('reload')
+            return 0, ''
+        if m := re.fullmatch(r'printf "%s\\n" (\w+) > \S+', cmd):
+            self.stamp = m[1]
+            return 0, ''
+        if m := re.fullmatch(r'test -f (\S+) && test "\$\(stat -c %s \S+\)" = (\d+) && sha256sum \S+ \|\| true', cmd):
+            found = self.files.get(m[1])
+            return 0, f'{found[0]}  {m[1]}\n' if found and found[1] == int(m[2]) else ''
+        if m := re.fullmatch(r'sha256sum (\S+)', cmd):
+            return 0, f'{self.files[m[1]][0]}  {m[1]}\n'
+        if cmd.startswith('mkdir -p'):
+            return 0, ''
+        if m := re.fullmatch(r'ln -f (\S+) (\S+)', cmd):
+            self.files[m[2]] = self.files[m[1]]
+            self.linked.append(m[2])
+            return 0, ''
+        if m := re.fullmatch(r'mv -f (\S+) (\S+)', cmd):
+            self.files[m[2]] = self.files.pop(m[1])
+            if m[1] in self.manifests:
+                self.manifests[m[2]] = self.manifests.pop(m[1])
+            return 0, ''
+        if m := re.fullmatch(r'rm -f (\S+)', cmd):
+            self.files.pop(m[1], None)
+            return 0, ''
+        if m := re.search(r'rarewords_install --move (\S+)$', cmd):
+            staging = m[1]
+            manifest = json.loads(self.manifests[f'{staging}/manifest.json'])
+            for entry in manifest['files'].values():
+                assert self.files[f'{staging}/{entry["path"]}'] == (entry['sha256'], entry['bytes'])
+            target = f'{LIBDIR}/releases/{manifest["name"]}'
+            for path in [p for p in self.files if p.startswith(staging + '/')]:
+                self.files[target + path[len(staging):]] = self.files.pop(path)
+            self.manifests[target] = self.manifests.pop(f'{staging}/manifest.json')
+            self.live = target
+            self.installs += 1
+            self.order.append('install')
+            return 0, ''
+        if cmd.startswith('curl '):
+            return 0, '200 0.01s\n'
+        raise AssertionError(f'unexpected server command: {cmd}')
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.env = self.dir / '.env'
+        self.env.write_text('SSH_HOST=example.test\nSSH_USER=melon\n')
+        self.server = ReleaseServer()
+
+    def release(self, name, files):
+        folder = self.dir / name
+        folder.mkdir()
+        entries = {}
+        for key, (path, data) in files.items():
+            (folder / path).write_bytes(data)
+            entries[key] = {'path': path, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        (folder / 'manifest.json').write_text(json.dumps({'format': '2', 'name': name, 'files': entries}))
+        return folder
+
+    def publish(self, folder, *extra):
+        lines = []
+        code = pr.main([str(folder), '--env-file', str(self.env), '--library', LINK, '--commit', 'f412349', *extra],
+                       execute=self.server, out=lines.append)
+        self.output = '\n'.join(lines)
+        return code
+
+    def first(self):
+        return self.release('2027-01-01', {'library': ('index.sqlite', b'index one'),
+                                           'text-0001': ('text-0001.sqlite', b'books one to four thousand'),
+                                           'text-0002': ('text-0002.sqlite', b'the next four thousand')})
+
+    def test_first_release(self):
+        self.assertEqual(self.publish(self.first(), '--warm-url', 'https://example.test/rarewords/'), 0, self.output)
+        s = self.server
+        self.assertEqual(s.live, f'{LIBDIR}/releases/2027-01-01')
+        self.assertEqual(len([p for p in s.sent if not p.endswith('manifest.json.part')]), 3)
+        self.assertEqual(s.order, ['install', 'reload'])  # new workers only once the release is live
+        self.assertEqual(s.stamp, NEW)
+        self.assertEqual(sum(c.startswith('curl ') for c in s.log), 9)
+
+    def test_unchanged_files_are_linked_not_sent(self):
+        self.assertEqual(self.publish(self.first()), 0, self.output)
+        self.server.sent.clear()
+        second = self.release('2027-02-01', {'library': ('index.sqlite', b'index two'),
+                                             'text-0001': ('text-0001.sqlite', b'books one to four thousand'),
+                                             'text-0002': ('text-0002.sqlite', b'the next four thousand, changed'),
+                                             'text-0003': ('text-0003.sqlite', b'new books')})
+        self.assertEqual(self.publish(second), 0, self.output)
+        s = self.server
+        self.assertEqual(s.live, f'{LIBDIR}/releases/2027-02-01')
+        self.assertEqual(sorted(Path(p).name for p in s.sent),
+                         ['index.sqlite.part', 'manifest.json.part', 'text-0002.sqlite.part', 'text-0003.sqlite.part'])
+        self.assertEqual([Path(p).name for p in s.linked], ['text-0001.sqlite'])
+        self.assertIn('1 reused from the live release', self.output)
+
+    def test_rerun_when_live_sends_nothing(self):
+        folder = self.first()
+        self.assertEqual(self.publish(folder), 0)
+        self.server.sent.clear()
+        installs = self.server.installs
+        self.assertEqual(self.publish(folder), 0, self.output)
+        self.assertEqual((self.server.sent, self.server.installs), ([], installs))
+        self.assertIn('already live', self.output)
+
+    def test_interrupted_upload_keeps_what_arrived(self):
+        folder = self.first()
+        staging = f'{LIBDIR}/releases/.2027-01-01.upload'
+        data = b'books one to four thousand'
+        self.server.files[f'{staging}/text-0001.sqlite'] = (hashlib.sha256(data).hexdigest(), len(data))
+        self.assertEqual(self.publish(folder), 0, self.output)
+        self.assertNotIn(f'{staging}/text-0001.sqlite.part', self.server.sent)
+        self.assertIn('1 already there', self.output)
+
+    def test_damaged_upload_stops_before_install(self):
+        self.server.corrupt = True
+        self.assertEqual(self.publish(self.first()), 1)
+        self.assertIn('arrived damaged', self.output)
+        self.assertEqual((self.server.installs, self.server.restarts, self.server.live), (0, 0, None))
+
+    def test_library_must_match_the_site_setting(self):
+        self.server.setting = '/mnt/md0/rarewords/library.sqlite'
+        self.assertEqual(self.publish(self.first()), 1)
+        self.assertIn('the site reads RAREWORDS_LIBRARY=/mnt/md0/rarewords/library.sqlite', self.output)
+        self.assertEqual(self.server.sent, [])
+
+    def test_old_site_code_stops_in_preflight(self):
+        self.server.can_move = False
+        self.assertEqual(self.publish(self.first()), 1)
+        self.assertIn('can install release folders', self.output)
+
+    def test_not_enough_room(self):
+        self.server.free = 10
+        self.assertEqual(self.publish(self.first()), 1)
+        self.assertIn('not enough room', self.output)
+        self.assertEqual(self.server.sent, [])
+
+    def test_missing_local_file(self):
+        folder = self.first()
+        (folder / 'text-0002.sqlite').unlink()
+        self.assertEqual(self.publish(folder), 1)
+        self.assertIn('missing', self.output)
+        self.assertEqual(self.server.log, [])

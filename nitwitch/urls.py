@@ -23,6 +23,7 @@ from nitwitch import views
 urlpatterns = [
     # path('', views.index, name='index'),
     path('', views.IndexView.as_view(), name='index'),
+    path('robots.txt', views.robots_txt, name='robots_txt'),
     path('articles/', include('articles.urls')),
     path('polls/', include('polls.urls')),
     path('scheduling/', include('scheduling.urls')),

@@ -62,14 +62,25 @@
   <p>
     The list of everyday words with older meanings, and the judgement of which uses in a book are in an
     old meaning, were made with a language model (Anthropic&rsquo;s Claude), reading one sentence at a
-    time. At most five uses of a word are checked in each book.
+    time. At most five uses of a word are checked in each book, and in books added since December 2026
+    a word’s checking stops at its first use confirmed in an old meaning.
   </p>
 
   <h2 class="mn-section-title">Books</h2>
   <p>
-    Every book is believed to be in the public domain in the United States; the status may differ
-    elsewhere. Five come from <a href="https://standardebooks.org/">Standard Ebooks</a>, whose editions
-    are released under CC0. The rest are public-domain transcriptions made by volunteers.
+    Every book whose text is in the library is believed to be in the public domain in the United States;
+    the status may differ elsewhere. A few come from <a href="https://standardebooks.org/">Standard Ebooks</a>,
+    whose editions are released under CC0. The rest are public-domain transcriptions made by volunteers.
+  </p>
+  <p>
+    Books marked &ldquo;word counts&rdquo; are known only by the words on each page of a scanned volume:
+    the HathiTrust Research Center&rsquo;s Extracted Features dataset, version 2.5
+    (<a href="https://doi.org/10.13012/PXP0-F135">doi:10.13012/PXP0-F135</a>, accessed 10 December 2026),
+    licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The counts have been
+    changed: running heads, names and words not in the dictionary were left out, and words split by the scan
+    were joined. They come from uncorrected scans, so some words are misread. Volumes were chosen with the
+    NovelTM metadata for English-language fiction (Underwood, Kimutis and Witte,
+    <a href="https://doi.org/10.5281/zenodo.3766610">doi:10.5281/zenodo.3766610</a>).
   </p>
 </section>
 {% endblock %}

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from . import library, wordpage
+from . import browse, library, wordpage
 
 HAVE_RAREWORDS = importlib.util.find_spec('rarewords') is not None
 
@@ -89,12 +89,44 @@ def build_library(path):
             store.db.execute("UPDATE books SET year = 1851 WHERE slug = 'herman-melville_moby-dick'")
 
 
-def build_release(folder, name='test'):
-    """The test library, made into a release in `folder` (as the rarewords build makes one)."""
+def add_later_books(path):
+    """Books of the kinds the library gains after the seed books: one known only by its
+    scan's word counts, and one whose definitions came from the words' records."""
+    from rarewords.store import Store
+
+    scan = _book('A Scanned Novel', 'Writer, Late', 'pd')
+    scan.kind, scan.htid = 'counts', 'mdp.39015000000001'
+    record = {'n': 1, 'pos': 'noun', 'gloss': 'a fine film of cobwebs', 'sure': True, 'by': 'record'}
+    with Store(path) as store:
+        store.save('ht-mdp-39015000000001', scan, {
+            'stats': {'tokens': 50000, 'chars': 250000, 'kind': 'counts', 'definitions': False, 'old_meanings': False},
+            'names': {},
+            'words': [_word('provender', [], pages=[[7, 1], [3, 2]]) | {'count': 3, 'pages': [[7, 1], [3, 2]]},
+                      _word('gossamer', [], known=0.5) | {'count': 1, 'pages': [[5, 1]]},
+                      _word('someplace', [], known=0.3) | {'count': 2, 'pages': [[9, 2]]}],
+        }, source='hathitrust')
+        store.save('shelley_poems', _book('Later Poems', 'Percy Shelley', 'Public domain in the USA.',
+                                          _section(None, *POEMS)), {
+            'stats': {'tokens': 1000, 'chars': 5000, 'definitions': True, 'uses_per_word': 0,
+                      'definitions_fitted': 1, 'definitions_from_record': 1,
+                      'old_meanings': True, 'old_meanings_taken': 0, 'old_meanings_judged': 4},
+            'names': {},
+            'words': [_word('gossamer', [_at(POEMS, 0, 'gossamer')], known=0.5, definition=record)],
+        }, source='gutenberg')
+        with store.db:
+            store.db.execute("UPDATE books SET year = 1955 WHERE slug = 'ht-mdp-39015000000001'")
+            store.db.execute("UPDATE books SET year = 1820 WHERE slug = 'shelley_poems'")
+
+
+def build_release(folder, name='test', later=False):
+    """The test library, made into a release in `folder` (as the rarewords build makes one).
+    With ``later``, add_later_books() too."""
     from rarewords.release import export
 
     source = os.path.join(folder, 'library.sqlite')
     build_library(source)
+    if later:
+        add_later_books(source)
     release = os.path.join(folder, name)
     export(source, release, name=name, report=lambda *args: None)
     return release
@@ -315,6 +347,12 @@ class BrowserTests(TestCase):
         self.assertEqual([s['active'] for s in response.context['book_sorts']], [True, False])
         response = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year'})
         self.assertEqual(response.context['books']['order'], 'year')
+        url = reverse('wordbrowser:word', args=['gossamer'])
+        self.assertEqual(self.client.get(url, {'kind': 'text'}).context['books']['total'], 2)
+        response = self.client.get(url, {'kind': 'counts'})
+        self.assertEqual((response.context['books']['total'], response.context['books']['rows']), (0, []))
+        self.assertContains(response, 'known by word counts')
+        self.assertEqual(self.client.get(url, {'kind': 'other'}).context['books']['kind'], '')
         self.assertIsNone(self.word('crew').context['books'])  # only old meanings: no Books section
 
     def test_word_rows_beyond_the_first_few(self):
@@ -462,6 +500,134 @@ class MissingLibraryTests(TestCase):
 
 
 @unittest.skipUnless(HAVE_RAREWORDS, 'the rarewords package is not installed')
+@unittest.skipUnless(HAVE_RAREWORDS, 'the rarewords package is not installed')
+class LaterBooksTests(TestCase):
+    """Books known only by word counts, definitions from a word's record, and the progress panel."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.path = build_release(cls._dir.name, later=True)
+        cls._settings = override_settings(RAREWORDS_LIBRARY=cls.path)
+        cls._settings.enable()
+        with library.open_store() as store:
+            cls.scan = store.book('ht-mdp-39015000000001')['key']
+            cls.shelley = store.book('shelley_poems')['key']
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._settings.disable()
+        library.clear_caches()
+        cls._dir.cleanup()
+        super().tearDownClass()
+
+    def test_scan_book_page(self):
+        response = self.client.get(reverse('wordbrowser:book', args=[self.scan]))
+        self.assertEqual([tab['name'] for tab in response.context['tabs']], ['words'])  # no phrases or old meanings
+        self.assertContains(response, 'The text of this book is not in the library')
+        self.assertContains(response, 'HathiTrust Research Center Extracted Features, CC BY 4.0')
+        self.assertContains(response, 'HathiTrust shows the scanned pages.')  # rights "pd"
+        hathi = response.context['config']['hathi']
+        self.assertEqual(hathi['view'], 'full')
+        self.assertEqual(hathi['page'], 'https://babel.hathitrust.org/cgi/pt?id=mdp.39015000000001&seq=SEQ')
+
+    def test_scan_book_list_has_pages(self):
+        url = reverse('wordbrowser:api_list', args=[self.scan, 'words'])
+        data = json.loads(self.client.get(url, {'cutoff': 0.95}).content)
+        provender = next(e for e in data['entries'] if e['lemma'] == 'provender')
+        self.assertEqual((provender['pages'], provender['first'], provender['places']), ([[3, 2], [7, 1]], None, 2))
+
+    def test_hathi_view_by_rights(self):
+        self.assertEqual([library.hathi_view({'rights': r}) for r in ('pd', 'pdus', 'ic', 'und', None)],
+                         ['full', 'us', 'search', 'search', 'search'])
+
+    def test_word_page_keeps_scans_out_of_meanings(self):
+        response = self.client.get(reverse('wordbrowser:word', args=['gossamer']))
+        rare = response.context['word']['rare']
+        listed = {row['key'] for group in rare['groups'] for row in group['rows']}
+        self.assertNotIn(self.scan, listed)
+        self.assertEqual((rare['books'], rare['with_text'], rare['by_counts']), (4, 3, 1))
+        self.assertContains(response, '(1 of them known by word counts)')
+        # The record's definition and the books never checked are told apart.
+        self.assertEqual((rare['record'], rare['unchecked']), (1, 2))
+        self.assertContains(response, 'given the definition the word has in most books')
+        books = response.context['books']
+        self.assertEqual(books['total'], 4)
+        self.assertEqual([row['key'] for row in books['rows'] if row['counts']], [self.scan])
+        counted = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'kind': 'counts'})
+        self.assertEqual(counted.context['books']['total'], 1)
+
+    def test_word_only_scans_use(self):
+        response = self.client.get(reverse('wordbrowser:word', args=['someplace']))
+        self.assertEqual(response.status_code, 200)
+        rare = response.context['word']['rare']
+        self.assertEqual((rare['groups'], rare['books'], rare['by_counts']), ([], 1, 1))
+        self.assertNotContains(response, 'id="meanings"')
+        self.assertContains(response, 'Books known only by word counts are not drawn as dots')
+
+    def test_record_definition_on_the_book_page(self):
+        url = reverse('wordbrowser:api_list', args=[self.shelley, 'words'])
+        entry = json.loads(self.client.get(url).content)['entries'][0]
+        self.assertEqual(entry['definition'], {'text': 'a fine film of cobwebs', 'fitted': True, 'of': None, 'usual': True})
+
+    def test_books_page_kinds(self):
+        response = self.client.get(reverse('wordbrowser:books'), {'kind': 'counts'})
+        self.assertEqual([row['key'] for row in response.context['found']['rows']], [self.scan])
+        self.assertContains(response, 'word counts</span>')
+        self.assertContains(response, 'known by word counts')
+        with_text = self.client.get(reverse('wordbrowser:books'), {'kind': 'text'}).context['found']
+        self.assertNotIn(self.scan, [row['key'] for row in with_text['rows']])
+
+    def test_progress_panel(self):
+        response = self.client.get(reverse('wordbrowser:index'))
+        progress = response.context['progress']
+        rows = {row['label']: row for row in progress['rows']}
+        self.assertEqual(list(rows)[-1], 'HathiTrust scans')  # scans after the books with text
+        self.assertEqual([item['cell'] for item in rows['HathiTrust scans']['cells'][1:]], [None, None, None])
+        volunteers = rows['Volunteer transcriptions']
+        # Dickinson and Keats (no checks) and Shelley (definitions from its first uses, old meanings).
+        self.assertEqual(volunteers['works'], '3')
+        self.assertEqual([item['cell']['n'] for item in volunteers['cells']], [3, 1, 0, 1])
+        self.assertEqual(volunteers['cells'][3]['check'], 'Old meanings checked')
+        self.assertEqual(progress['left'], {'defined': '3', 'every': '4', 'old': '3'})
+        self.assertContains(response, 'How far the books are checked')
+        self.assertContains(response, '1 of them the meaning the word has in most books')
+        self.assertNotContains(response, 'Gutenberg')
+
+    def test_crawlers(self):
+        robots = self.client.get('/robots.txt')
+        self.assertContains(robots, 'Disallow: /rarewords/api/')
+        self.assertContains(robots, 'Sitemap: http://testserver/rarewords/sitemap.xml')
+        index = self.client.get(reverse('wordbrowser:sitemap_index'))
+        self.assertContains(index, '<loc>http://testserver/rarewords/sitemap-books-1.xml</loc>')
+        self.assertContains(index, 'sitemap-words-1.xml')
+        books = self.client.get(reverse('wordbrowser:sitemap', args=['books', 1]))
+        self.assertContains(books, f'<loc>http://testserver/rarewords/{self.scan}/</loc>')
+        self.assertContains(books, '<loc>http://testserver/rarewords/</loc>')
+        self.assertNotContains(books, 'poems-keats-2')  # a second copy is not a page of its own
+        words = self.client.get(reverse('wordbrowser:sitemap', args=['words', 1]))
+        self.assertContains(words, '<loc>http://testserver/rarewords/word/someplace/</loc>')
+        self.assertEqual(self.client.get(reverse('wordbrowser:sitemap', args=['words', 9])).status_code, 404)
+        # The release says where each file starts; an older one is read by offset, with the same result.
+        ver = library.version()
+        self.assertIsNotNone(browse._starts(ver))
+        keyed = {kind: browse._sitemap.__wrapped__(ver, kind, 1) for kind in ('books', 'words', 'phrases')}
+        with mock.patch.object(browse, '_starts', return_value=None):
+            for kind, paths in keyed.items():
+                self.assertEqual(browse._sitemap.__wrapped__(ver, kind, 1), paths)
+            self.assertEqual(browse._sitemap_parts.__wrapped__(ver), browse.sitemap_parts())
+        page = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year'})
+        self.assertContains(page, '<link rel="canonical" href="http://testserver/rarewords/word/gossamer/">')
+
+    def test_written_before_1500(self):
+        self.assertEqual(browse._century_list({'first_year': -416, 'last_year': 1955})[:2], [1499, 1500])
+        self.assertEqual(browse._century_list({'first_year': 1820, 'last_year': 1955}), [1800, 1900])
+        # This library has nothing before 1500, so that choice is not offered and falls back to all books.
+        found = browse.books('', 'title', 'before-1500', 1)
+        self.assertEqual((found['written'], found['total']), ('', 5))
+
+
 class InstallCommandTests(SimpleTestCase):
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -469,14 +635,48 @@ class InstallCommandTests(SimpleTestCase):
         self.addCleanup(library.clear_caches)  # runs first: closes the connection so the folder can go
         self.live = os.path.join(self._dir.name, 'live', 'library.sqlite')
 
-    def run_install(self, source):
+    def run_install(self, source, *args):
         from io import StringIO
 
         from django.core.management import call_command
         out = StringIO()
         with self.settings(RAREWORDS_LIBRARY=self.live):
-            call_command('rarewords_install', source, stdout=out)
+            call_command('rarewords_install', source, *args, stdout=out)
         return out.getvalue()
+
+    def uploaded(self, name='r1'):
+        """A release as the publish tool leaves it: in releases/.<name>.upload/ beside the live one."""
+        import shutil
+        built = self.make_release(name)
+        staging = os.path.join(os.path.dirname(self.live), 'releases', f'.{name}.upload')
+        os.makedirs(os.path.dirname(staging), exist_ok=True)
+        shutil.move(built, staging)
+        return staging
+
+    def test_move_installs_without_copying(self):
+        try:
+            os.symlink('x', os.path.join(self._dir.name, 'probe'))
+        except OSError:
+            self.skipTest('this machine cannot make symlinks')
+        staging = self.uploaded()
+        output = self.run_install(staging, '--move')
+        self.assertIn('(3 works)', output)
+        self.assertFalse(os.path.exists(staging))
+        self.assertEqual(os.path.realpath(self.live),
+                         os.path.realpath(os.path.join(os.path.dirname(self.live), 'releases', 'r1')))
+
+    def test_move_refuses_a_damaged_release_and_leaves_it(self):
+        from django.core.management import CommandError
+        staging = self.uploaded()
+        manifest_path = os.path.join(staging, 'manifest.json')
+        manifest = json.loads(open(manifest_path, encoding='utf-8').read())
+        manifest['files']['library']['sha256'] = '0' * 64
+        with open(manifest_path, 'w', encoding='utf-8') as handle:
+            json.dump(manifest, handle)
+        with self.assertRaisesMessage(CommandError, 'does not match its sha256'):
+            self.run_install(staging, '--move')
+        self.assertTrue(os.path.isdir(staging))  # left for the publish tool to fix and retry
+        self.assertFalse(os.path.lexists(self.live))
 
     def test_refuses_a_file_that_is_not_a_library(self):
         from django.core.management import CommandError

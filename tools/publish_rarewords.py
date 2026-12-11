@@ -3,7 +3,29 @@
 
 Run from this PC (the repo checkout that holds your .env):
 
-    python tools/publish_rarewords.py --commit f412349 --sha256 bfa28753...
+    python tools/publish_rarewords.py D:/code/new_words/data/releases/2027-01-15 --commit f412349
+    python tools/publish_rarewords.py --commit f412349 --sha256 bfa28753...    # a single library file
+
+A release folder (it holds a manifest.json) goes in these steps:
+
+  1. preflight  read the manifest and check every file is there at its size,
+                reach the server, check the site can install release folders,
+                read the live release, check there is room for the new one
+  2. package    as below, but without the reload: that waits until the
+                release is live
+  3. upload     each file into releases/.<name>.upload/ beside the live
+                release: a file the live release already has (same path and
+                sha256) is hard-linked there on the server instead of sent;
+                any other goes by scp as .part, is checked by sha256 on the
+                server, then renamed. The manifest goes last.
+  4. install    manage.py rarewords_install --move: checks every file and
+                opens the release, moves it to releases/<name>/ and swaps the
+                symlink (no copy, no restart)
+  5. reload     HUP gunicorn, if the package changed, so new workers load it
+  6. warm       with --warm-url, ask for the landing, Words and Books pages a
+                few times so each worker opens the new release
+
+A single library file (the older way) goes in the steps below.
 
 Steps, in the order the rarewords project recommends (each works with the
 old version of the others):
@@ -36,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import posixpath
 import re
@@ -58,6 +81,7 @@ DEFAULTS = {
 }
 STAMP = '.rarewords-commit'  # in the venv: the commit last pip-installed there
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
+NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')  # a release's name, as rarewords_install takes it
 COMMIT = re.compile(r'^[0-9a-f]{7,40}$')
 SERVICE = re.compile(r'^[A-Za-z0-9@._-]+$')
 
@@ -274,8 +298,12 @@ class Publish:
                 self.out(f'    ok: {what}')
 
     # 2 -------------------------------------------------------------------
-    def package(self) -> None:
+    def package(self, reload: bool = True) -> None:
+        """Check out --commit in the clone and install it into the venv. With
+        ``reload`` it also reloads gunicorn and records the commit; without,
+        that is left to reload_now(), after the release is live."""
         a, s = self.a, self.s
+        self.package_target = None
         git = f'git -C {q(s.path(a.clone))}'
         py = f'{q(s.path(a.venv))}/bin/python'
         stamp = f'{q(s.path(a.venv))}/{STAMP}'
@@ -318,9 +346,20 @@ class Publish:
         s.change(f'{py} -m pip install --quiet --force-reinstall --no-deps {q(s.path(a.clone))}'
                  f' && {py} -m pip install --quiet {q(s.path(a.clone))}')
         s.change(f'{py} -c "import rarewords.reader"')
+        self.package_target = target
+        if reload:
+            self.reload_now()
+
+    def reload_now(self) -> None:
+        """HUP gunicorn so new workers import the package just installed, then record its commit."""
+        a, s = self.a, self.s
+        target = getattr(self, 'package_target', None)
+        if not target:
+            self.out('    skip: the package did not change')
+            return
         s.change(reload_command(a.service))
         # Written last: if anything above failed, a re-run does it all again.
-        s.change(f'printf "%s\\n" {target} > {stamp}', stream=False)
+        s.change(f'printf "%s\\n" {target} > {q(s.path(a.venv))}/{STAMP}', stream=False)
         if s.mode == 'run':
             self.out(f'    rarewords {target[:12]} installed; {a.service} workers reloaded')
 
@@ -379,12 +418,193 @@ class Publish:
         s.change(f'rm -f {q(staged)}', stream=False)
 
 
+class PublishRelease(Publish):
+    """A release folder: sent file by file, reusing what the live release already holds."""
+
+    def run(self) -> None:
+        steps = [('preflight', self.preflight)]
+        if not self.a.skip_package:
+            steps.append(('package', lambda: self.package(reload=False)))
+        steps += [('upload', self.upload), ('install', self.install)]
+        if not self.a.skip_package:
+            steps.append(('reload', self.reload_now))
+        if self.a.warm_url:
+            steps.append(('warm', self.warm))
+        for n, (name, step) in enumerate(steps, 1):
+            self.out(f'\n[{n}/{len(steps)}] {name}')
+            step()
+        self.out('\nDone.' if self.s.mode == 'run' else '\nNothing was changed (%s).' % (
+            'dry run' if self.s.mode == 'dry' else 'check'))
+
+    # paths on the server
+    @property
+    def folder(self) -> str:
+        return posixpath.dirname(self.s.path(self.a.library))
+
+    def staging(self) -> str:
+        return f'{self.folder}/releases/.{self.manifest["name"]}.upload'
+
+    # 1 -------------------------------------------------------------------
+    def preflight(self) -> None:
+        a, s = self.a, self.s
+        try:
+            self.manifest = json.loads((a.file / 'manifest.json').read_text(encoding='utf-8'))
+            files = self.manifest['files']
+            name = self.manifest['name']
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise Failed(f'{a.file} has no usable manifest.json: {error}') from error
+        if not NAME.match(str(name)):
+            raise Failed(f'the manifest\'s name {name!r} is not a release name (letters, digits, . _ -)')
+        total = 0
+        for entry in files.values():
+            path = entry['path']
+            if path.startswith(('/', '\\')) or '..' in Path(path).parts or not SHA256.match(entry['sha256']):
+                raise Failed(f'the manifest lists an unsafe or malformed file: {path!r}')
+            local = a.file / path
+            if not local.is_file() or local.stat().st_size != entry['bytes']:
+                raise Failed(f'{local} is missing or not {entry["bytes"]:,} bytes, as the manifest says')
+            total += entry['bytes']
+        self.out(f'    release {name}: {len(files)} files, {total / 1e9:.2f} GB, format {self.manifest.get("format")}')
+
+        home = s.read('printf %s "$HOME"')
+        if home is not None:
+            if not home.startswith('/'):
+                raise Failed(f'unexpected home folder on the server: {home!r}')
+            s.home = home
+        self.out(f'    server {s.dest}' + (f' (home {home})' if home else ''))
+        py = f'{q(s.path(a.venv))}/bin/python'
+        checks = [(f'test -f {q(s.path(a.site))}/manage.py', f'site at {a.site}'),
+                  (f'test -x {q(s.path(a.venv))}/bin/python', f'venv at {a.venv}'),
+                  (f'cd {q(s.path(a.site))} && {py} manage.py rarewords_install --help 2>/dev/null | grep -q -- --move',
+                   'the site code can install release folders (pull it first if not)')]
+        if not a.skip_package:
+            checks.append((f'test -d {q(s.path(a.clone))}/.git', f'rarewords clone at {a.clone}'))
+            checks.append((master_is_mine(a.service),
+                           f'{a.service} running as the SSH user (so it can be reloaded without sudo)'))
+        for cmd, what in checks:
+            found = s.test(cmd)
+            if found is False:
+                raise Failed(f'check failed on the server: {what}')
+            if found:
+                self.out(f'    ok: {what}')
+
+        # The site's own setting is the one that counts: --library must name it.
+        setting = s.read(f'cd {q(s.path(a.site))} && {py} manage.py shell -c '
+                         + shlex.quote('from django.conf import settings; print(settings.RAREWORDS_LIBRARY)'))
+        if setting is not None and setting.strip() != s.path(a.library):
+            raise Failed(f'the site reads RAREWORDS_LIBRARY={setting.strip()}, not {s.path(a.library)}; '
+                         'pass --library with the same path, or set it in the site\'s .env first')
+
+        self.live = self.live_manifest()
+        live_name = (self.live or {}).get('name')
+        self.out(f'    now: live release {live_name or "none (or a library file)"}')
+        self.already_live = live_name == name
+        if self.already_live:
+            self.out(f'    {name} is already live')
+            return
+        reused = sum(entry['bytes'] for key, entry in files.items() if self.same_as_live(key))
+        need = total - reused
+        # The folder may not exist yet (a first release): ask about the nearest one that does.
+        free = s.read(f'd={q(self.folder)}; while [ ! -d "$d" ]; do d=$(dirname "$d"); done; '
+                      'df -B1 --output=avail "$d" | tail -n 1')
+        if free is not None and free.strip().isdigit():
+            free = int(free.strip())
+            self.out(f'    room: {need / 1e9:.2f} GB to send ({reused / 1e9:.2f} GB already on the server), '
+                     f'{free / 1e9:.1f} GB free')
+            if free < need * 1.05 + 1e9:
+                raise Failed(f'not enough room in {self.folder}: need {need / 1e9:.2f} GB, have {free / 1e9:.1f} GB')
+
+    def live_manifest(self) -> dict | None:
+        out = self.s.read(f'f=$(readlink -f {q(self.s.path(self.a.library))}) && test -f "$f/manifest.json"'
+                          ' && cat "$f/manifest.json" || true')
+        if not out or not out.strip():
+            return None
+        try:
+            return json.loads(out)
+        except ValueError:
+            return None
+
+    def same_as_live(self, key: str) -> bool:
+        live = ((self.live or {}).get('files') or {}).get(key)
+        mine = self.manifest['files'][key]
+        return bool(live) and live.get('path') == mine['path'] and live.get('sha256') == mine['sha256'] \
+            and live.get('bytes') == mine['bytes']
+
+    # 3 -------------------------------------------------------------------
+    def upload(self) -> None:
+        s = self.s
+        if self.already_live:
+            self.out('    skip: nothing to send')
+            return
+        staging = self.staging()
+        live_dir = None
+        if self.live:
+            out = s.read(f'readlink -f {q(s.path(self.a.library))}')
+            live_dir = out.strip() if out else None
+        s.change(f'mkdir -p {q(staging)}', stream=False)
+        sent = linked = kept = 0
+        for key, entry in sorted(self.manifest['files'].items(), key=lambda item: item[1]['path']):
+            path, sha = entry['path'], entry['sha256']
+            remote = f'{staging}/{path}'
+            have = s.read(f'test -f {q(remote)} && test "$(stat -c %s {q(remote)})" = {entry["bytes"]}'
+                          f' && sha256sum {q(remote)} || true')
+            if have and have.split()[0] == sha:
+                kept += 1
+                continue
+            if '/' in path:
+                s.change(f'mkdir -p {q(posixpath.dirname(remote))}', stream=False)
+            if live_dir and self.same_as_live(key):
+                # The live release was checked when it was installed and is never written to.
+                s.change(f'ln -f {q(live_dir + "/" + path)} {q(remote)}', stream=False)
+                linked += 1
+                continue
+            part = remote + '.part'
+            if s.upload(self.a.file / path, part):
+                got = s.read(f'sha256sum {q(part)}').split()[0]
+                if got != sha:
+                    s.change(f'rm -f {q(part)}', stream=False)
+                    raise Failed(f'{path} arrived damaged: sha256 {got} on the server, {sha} in the manifest; '
+                                 'removed it, re-run')
+            s.change(f'mv -f {q(part)} {q(remote)}', stream=False)
+            sent += 1
+        # The manifest last: a folder with one is complete.
+        s.upload(self.a.file / 'manifest.json', f'{staging}/manifest.json.part')
+        s.change(f'mv -f {q(staging)}/manifest.json.part {q(staging)}/manifest.json', stream=False)
+        if s.mode == 'run':
+            self.out(f'    {sent} sent, {linked} reused from the live release, {kept} already there')
+
+    # 4 -------------------------------------------------------------------
+    def install(self) -> None:
+        s, a = self.s, self.a
+        if self.already_live:
+            self.out('    skip: nothing to install')
+            return
+        s.change(f'cd {q(s.path(a.site))} && {q(s.path(a.venv))}/bin/python manage.py rarewords_install --move '
+                 f'{q(self.staging())}')
+        if s.mode == 'run':
+            live = self.live_manifest()
+            if (live or {}).get('name') != self.manifest['name']:
+                raise Failed(f'{a.library} does not point at release {self.manifest["name"]}; the install did not switch it')
+            self.out(f'    live: release {self.manifest["name"]}')
+
+    # 6 -------------------------------------------------------------------
+    def warm(self) -> None:
+        base = self.a.warm_url.rstrip('/')
+        pages = [f'{base}/', f'{base}/words/', f'{base}/books/']
+        # Each request goes to whichever worker is free, so a few rounds reach them all.
+        for _ in range(3):
+            for url in pages:
+                self.s.change(f'curl -sS -o /dev/null -w "%{{http_code}} %{{time_total}}s {url}\\n" {shlex.quote(url)}',
+                              stream=True)
+
+
 # --------------------------------------------------------------------- main
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description='Publish a rarewords library (and package) to the server.',
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    p.add_argument('file', nargs='?', type=Path, default=Path(DEFAULTS['file']), help='local library.sqlite')
+    p.add_argument('file', nargs='?', type=Path, default=Path(DEFAULTS['file']),
+                   help='a release folder (with manifest.json), or a single library.sqlite')
     p.add_argument('--commit', help='rarewords commit to install in the site venv (hex); required unless --skip-package')
     p.add_argument('--sha256', help="the library's expected sha256; checked before anything is sent")
     p.add_argument('--skip-package', action='store_true', help='leave the rarewords package as it is')
@@ -400,6 +620,8 @@ def parse_args(argv=None):
     p.add_argument('--library', default=DEFAULTS['library'], help='RAREWORDS_LIBRARY on the server (absolute)')
     p.add_argument('--staging', default=DEFAULTS['staging'], help='server folder uploads land in')
     p.add_argument('--service', default=DEFAULTS['service'], help='systemd unit to reload (HUP) after a package update')
+    p.add_argument('--warm-url', help='for a release: the rare words address to request after the install, '
+                                      'e.g. https://example.org/rarewords/')
     p.add_argument('-v', '--verbose', action='store_true', help='also print read-only server commands')
     a = p.parse_args(argv)
     if a.skip_package and a.skip_library:
@@ -419,6 +641,13 @@ def parse_args(argv=None):
     if not SERVICE.match(a.service):
         p.error('--service is not a unit name')
     a.file = a.file.expanduser().resolve()
+    a.release = a.file.is_dir()
+    if a.release and a.sha256:
+        p.error('--sha256 is for a single file; a release folder carries a sha256 for each file')
+    if a.release and a.skip_library:
+        p.error('--skip-library with a release folder leaves nothing to do; leave out the folder')
+    if a.warm_url and not re.match(r'^https?://[^\s\'"]+$', a.warm_url):
+        p.error('--warm-url must be an http(s) address')
     return a
 
 
@@ -433,7 +662,7 @@ def main(argv=None, execute=subprocess.run, out=print) -> int:
             raise Failed('ssh is not on PATH')
         server = Server(dest, ssh_opts, scp_opts, mode=mode, verbose=a.verbose, out=out,
                         ssh=ssh, scp=scp, execute=execute)
-        Publish(server, a, out=out).run()
+        (PublishRelease if a.release else Publish)(server, a, out=out).run()
     except Failed as error:
         out(f'\nFAILED: {error}\nStopped here; fix it and re-run (finished steps are skipped).')
         return 1

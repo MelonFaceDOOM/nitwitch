@@ -13,8 +13,14 @@
   <header class="mn-header">
     <h1>{{ book.title }}</h1>
     {% if book.subtitle %}<p class="mn-subhead">{{ book.subtitle }}</p>{% endif %}
-    <p class="mn-subhead">{{ book.author }}{% if book.year %}, {% if book.approximate %}c. {% endif %}{{ book.year }}{% endif %}</p>
+    <p class="mn-subhead">{{ book.author }}{% if book.author and book.when %}, {% endif %}{{ book.when }}</p>
   </header>
+  {% if book.hathi %}
+  <p class="rw-counts-note">The text of this book is not in the library. Its rare words come from HathiTrust’s
+  counts of the words on each scanned page, so there are no sentences, phrases or old meanings, and each
+  word shows the scan pages it is on.
+  <a href="{{ book.hathi.volume }}">The book at HathiTrust</a>.</p>
+  {% endif %}
   <p class="rw-meta">{{ book.rights }}</p>
 </section>
 

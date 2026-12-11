@@ -117,12 +117,22 @@
       }
       def.append(entry.definition.text);
       if (!entry.definition.fitted) def.append(el('span', 'rw-def-note', ' (general definition)'));
+      else if (entry.definition.usual) {
+        const note = el('span', 'rw-def-note', ' (its usual meaning)');
+        note.title = 'The definition this word has in most books; no sentence of this book was judged.';
+        def.append(note);
+      }
       box.append(def);
     }
     if (entry.built_from) {
       const from = el('p', 'rw-meta');
       from.append('built from ', el('b', null, entry.built_from));
       box.append(from);
+    }
+
+    if (cfg.hathi) {
+      box.append(pagesNode(entry));
+      return box;
     }
 
     const first = el('div', 'rw-first');
@@ -154,7 +164,34 @@
     return box;
   }
 
+  // A book known by word counts: the scan pages a word is on, linked to
+  // HathiTrust where it shows the pages, and a search for the word there.
+  function pagesNode(entry) {
+    const p = el('p', 'rw-meta rw-pages');
+    const pages = entry.pages || [];
+    const view = cfg.hathi.view !== 'search';
+    p.append(plural(entry.count, 'use') + ' on ' + plural(entry.places, 'scan page') + (pages.length ? ': ' : ''));
+    pages.forEach(([seq, uses], i) => {
+      if (i) p.append(', ');
+      const label = String(seq) + (uses > 1 ? ' (' + uses + ')' : '');
+      if (view) {
+        const a = el('a', null, label);
+        a.href = cfg.hathi.page.replace('SEQ', encodeURIComponent(seq));
+        p.append(a);
+      } else {
+        p.append(label);
+      }
+    });
+    if (entry.places > pages.length) p.append(' and ' + (entry.places - pages.length) + ' more');
+    p.append(' · ');
+    const search = el('a', null, 'find it at HathiTrust');
+    search.href = cfg.hathi.search.replace('WORD', encodeURIComponent(entry.printed || entry.lemma));
+    p.append(search);
+    return p;
+  }
+
   function fillFirstUses(name, batch) {
+    if (cfg.hathi) return;  // no sentences
     const want = batch.filter((e) => !(e.lemma in (firstUses[name] = firstUses[name] || {})));
     const chunks = [];
     for (let i = 0; i < want.length; i += cfg.firstBatch) chunks.push(want.slice(i, i + cfg.firstBatch));

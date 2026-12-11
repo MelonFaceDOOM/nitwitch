@@ -8,7 +8,9 @@ release, ``releases/<name>/`` next to the symlink: a folder holding the
 library's files and a ``manifest.json`` naming each with its size and sha256
 (``rarewords.release``).
 
-- **A release folder** is copied in, and every file is checked against the manifest.
+- **A release folder** is copied in, and every file is checked against the manifest. With
+  ``--move`` a folder already on the same disk (the publish tool uploads into
+  ``releases/.<name>.upload/``) is checked where it is and then moved into place, not copied.
 - **A library file** (the build's own SQLite file) is made into a release here, with the rarewords
   package's export, so it needs no other step. This suits a small library; a large one is exported
   where it is built and sent as a folder.
@@ -51,10 +53,12 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('source', help='a release folder with a manifest.json, or a library .sqlite file')
         parser.add_argument('--name', help='name for a release made from a file (default: the date and time)')
+        parser.add_argument('--move', action='store_true',
+                            help='move a release folder into place instead of copying it (it must be on the same disk)')
         parser.add_argument('--keep', type=int, default=3,
                             help='installed releases to keep, the live one included (default 3)')
 
-    def handle(self, source, name, keep, **options):
+    def handle(self, source, name, keep, move=False, **options):
         source = Path(source).expanduser().resolve()
         link = Path(settings.RAREWORDS_LIBRARY)
         folder = link.parent
@@ -64,7 +68,7 @@ class Command(BaseCommand):
         releases = folder / 'releases'
         releases.mkdir(exist_ok=True)
         if source.is_dir():
-            target, works = self._install_folder(source, releases)
+            target, works = self._install_folder(source, releases, move)
         elif source.is_file():
             target, works = self._install_file(source, releases, name)
         else:
@@ -86,7 +90,7 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ a release folder
 
-    def _install_folder(self, source: Path, releases: Path):
+    def _install_folder(self, source: Path, releases: Path, move: bool = False):
         manifest = self._manifest(source)
         target = releases / manifest['name']
         if source == target.resolve():
@@ -94,6 +98,14 @@ class Command(BaseCommand):
             return target, self._check(target)
         if target.exists():
             raise CommandError(f'release {manifest["name"]} is already installed; to go back to it, install {target}')
+        if move:
+            # Checked where it is, then renamed into place: no second copy of a large release.
+            if os.stat(source).st_dev != os.stat(releases).st_dev:
+                raise CommandError(f'--move needs {source} on the same disk as {releases}; leave out --move to copy it')
+            self._verify(source, manifest)
+            works = self._check(source)
+            os.replace(source, target)
+            return target, works
         partial = releases / f'.{manifest["name"]}.partial'
         if partial.exists():
             shutil.rmtree(partial)

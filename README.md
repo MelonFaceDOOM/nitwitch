@@ -309,7 +309,59 @@ It is not in `requirements.txt` because pip could not fetch a private repo
 there. Update it with `git -C ~/rarewords pull` and the same `pip install`.
 The NLTK WordNet data is only needed to build libraries, not to read them.
 
-### Adding books (a new library)
+### Adding books: a release folder
+
+A large library reaches the server as a release folder, which the rarewords
+project makes where it builds the library (`rarewords release <folder>`).
+Publish it from this repo's checkout on the PC:
+
+```powershell
+python tools/publish_rarewords.py D:/code/new_words/data/releases/2027-01-15 --commit 10b9b7e --library /home/melon/rarewords-library/current --warm-url https://<site>/rarewords/
+```
+
+Its steps:
+
+1. **preflight**: reads the manifest and checks each local file is there at
+   its size. It checks the site code can install release folders, and that
+   `--library` is the site's own `RAREWORDS_LIBRARY`. It reads which release
+   is live and checks there is room on that disk.
+2. **package**: as below (`git fetch`, fast-forward, `pip install`), but
+   without the reload.
+3. **upload**: sends each file into `releases/.<name>.upload/`, beside the
+   live release. A file the live release already holds (same path and
+   sha256) is hard-linked there on the server, not sent; text parts whose
+   books didn't change are such files. Every other file goes as `.part`, is
+   checked by sha256 on the server and renamed. The manifest goes last. An
+   interrupted upload keeps what arrived.
+4. **install**: `rarewords_install --move` checks every file and opens the
+   release, then moves it into `releases/<name>/` and swaps the symlink. It
+   doesn't copy anything or restart the site.
+5. **reload**: HUPs gunicorn if the package changed, now that the release it
+   needs is live.
+6. **warm**: with `--warm-url`, it asks for the landing, Words and Books
+   pages a few times, so each worker opens the new release.
+
+Running it again for a release that's already live changes nothing. `--dry-run`
+and `--check` work as below.
+
+**The first release folder (once).** The site's current library is a file
+behind `/mnt/md0/rarewords/library.sqlite`, which this code can no longer
+read. Releases should also live on the NVMe disk, where SQLite reads are
+much faster than on the RAID array. So the first time:
+
+1. Set `RAREWORDS_LIBRARY=/home/melon/rarewords-library/current` in
+   `~/nitwitch/.env`. Running workers keep the old path until they reload.
+2. Pull the site code and run `collectstatic`. Don't reload gunicorn yet.
+3. Run the publish command above with `--library /home/melon/rarewords-library/current`.
+   It installs the package, creates the new folder and symlink, and only
+   then reloads. The new workers read the new release, and the old ones never
+   saw a library they couldn't read. With `--skip-package` (package already
+   current), reload gunicorn yourself after the install.
+
+Once it's live, the old `library-*.sqlite` files and `/mnt/md0/rarewords/releases/`
+can be deleted.
+
+### Adding books: a single library file
 
 Build the library on the PC as usual, then publish it from this repo's
 checkout on the PC with one command. Pass the rarewords commit it was built
@@ -395,6 +447,17 @@ symlink) are no longer read and can be deleted once a release is live.
 
 The gunicorn user needs read access to the folder and files only. Never put
 `books/`, `books_text/` or test libraries on the server.
+
+### Search engines
+
+- `/robots.txt` keeps crawlers out of `/rarewords/api/` and out of any
+  `/rarewords/` address with a query (the lists' sorted, filtered and paged
+  variants). It names the sitemap. It has no rules for the rest of the site.
+  If nginx serves its own `robots.txt`, that one wins; merge them.
+- `/rarewords/sitemap.xml` lists sitemap files of 10,000 addresses each:
+  every book, rare word, phrase and old-meaning word page, read from the live
+  release (cached a day).
+- Every rare-words page names its plain address as canonical.
 
 ### Static files after a deploy
 

@@ -21,6 +21,6 @@
   </div>
 </div>
 <p class="rw-meta wp-caption">{% if chart.dots %}Each dot is a book at the year of its text, sized by {{ sized_by }}.
-{% else %}The bars are uses per million words of the library’s books from each 25 years (too many books to draw a dot for each).
+{% else %}The bars are uses per million words of the library’s books from each 25 years{% if chart.no_dots == 'counts' %}. Books known only by word counts are not drawn as dots{% else %} (too many books to draw a dot for each){% endif %}.
 {% endif %}A book counts only where the word was rare enough to be listed there.
 <span class="wp-hatch-key"></span> fewer than 5 books in the library from those years.</p>

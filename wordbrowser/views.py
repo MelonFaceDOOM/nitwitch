@@ -6,6 +6,7 @@ from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 from django.views.decorators.cache import cache_control
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import condition, require_GET
@@ -70,11 +71,13 @@ def index(request):
         ver = library.version()
         overview = browse.overview()
         day = browse.word_of_the_day(timezone.localdate())
+        progress = browse.progress()
     except library.Unavailable:
         return _unavailable(request)
     return render(request, 'wordbrowser/index.html', {
         'overview': overview,
         'day': day,
+        'progress': progress,
         'config': _suggest_config(ver),
     })
 
@@ -132,7 +135,8 @@ def words(request):
 def books(request):
     try:
         found = browse.books(request.GET.get('q'), request.GET.get('sort', 'title'),
-                             request.GET.get('written', ''), browse.page_number(request.GET.get('page')))
+                             request.GET.get('written', ''), browse.page_number(request.GET.get('page')),
+                             request.GET.get('kind', ''))
     except library.Unavailable:
         return _unavailable(request)
     return render(request, 'wordbrowser/books.html', {
@@ -141,8 +145,10 @@ def books(request):
                    'url': _query_url(request, sort=None if name == 'title' else name)}
                   for name, label in browse.BOOK_SORTS.items()],
         'centuries': [{'label': 'All', 'active': not found['written'], 'url': _query_url(request, written=None)}] + [
-            {'label': c, 'active': c == found['written'], 'url': _query_url(request, written=c)}
-            for c in found['centuries']],
+            {'label': label, 'active': c == found['written'], 'url': _query_url(request, written=c)}
+            for c, label in found['centuries']],
+        'kinds': [{'label': label, 'active': name == found['kind'], 'url': _query_url(request, kind=name or None)}
+                  for name, label in browse.BOOK_KINDS.items()],
         'pager': _pager(request, found),
     })
 
@@ -167,7 +173,7 @@ def book(request, key):
     tabs = [
         {'name': name, 'label': LIST_INFO[name][0], 'about': LIST_INFO[name][1], 'count': shown(name),
          'disabled': not found['counts'].get(name, 0)}
-        for name in SHOWN_LISTS
+        for name in (('words',) if found['kind'] == 'counts' else SHOWN_LISTS)  # counts: no phrases or old meanings
     ]
     config = {
         'book': found['key'],
@@ -185,6 +191,7 @@ def book(request, key):
         },
         'firstBatch': library.FIRST_BATCH,
         'page': library.LIST_PAGE,
+        'hathi': found.get('hathi'),
     }
     return render(request, 'wordbrowser/book.html', {
         'book': found,
@@ -206,10 +213,10 @@ def word(request, lemma):
         return redirect('wordbrowser:word', lemma=moved)
     if found is None:
         raise Http404('No book in the library lists this word.')
-    books = pager = sorts = None
+    books = pager = sorts = kinds = None
     if found['rare']:
         try:
-            books = wordpage.books(found['lemma'], request.GET.get('sort', 'uses'),
+            books = wordpage.books(found['lemma'], request.GET.get('sort', 'uses'), request.GET.get('kind', ''),
                                    browse.page_number(request.GET.get('page')))
         except library.Unavailable:
             return _unavailable(request)
@@ -217,10 +224,14 @@ def word(request, lemma):
         sorts = [{'label': label, 'active': name == books['order'],
                   'url': _query_url(request, sort=None if name == 'uses' else name) + '#books'}
                  for name, label in wordpage.BOOKS_ORDERS.items()]
+        kinds = [{'label': label, 'active': name == books['kind'],
+                  'url': _query_url(request, kind=name or None) + '#books'}
+                 for name, label in wordpage.BOOKS_KINDS.items()]
     return render(request, 'wordbrowser/word.html', {
         'word': found,
         'books': books,
         'book_sorts': sorts,
+        'book_kinds': kinds,
         'pager': pager,
         'config': {
             'lemma': found['lemma'],
@@ -234,6 +245,48 @@ def word(request, lemma):
 @cache_control(public=True, max_age=PAGE_MAX_AGE)
 def credits(request):
     return render(request, 'wordbrowser/credits.html', {})
+
+
+# ------------------------------------------------------------------ crawlers
+
+SITEMAP_MAX_AGE = 24 * 3600
+
+
+@require_GET
+@cache_control(public=True, max_age=SITEMAP_MAX_AGE)
+def sitemap_index(request):
+    """The list of sitemap files: every book and word page, in files of SITEMAP_SIZE addresses."""
+    try:
+        parts = browse.sitemap_parts()
+    except library.Unavailable:
+        return _unavailable(request)
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    lines += [f'<sitemap><loc>{escape(request.build_absolute_uri(reverse("wordbrowser:sitemap", args=[kind, n])))}'
+              '</loc></sitemap>' for kind, n in parts]
+    lines.append('</sitemapindex>')
+    return HttpResponse('\n'.join(lines), content_type='application/xml; charset=utf-8')
+
+
+@require_GET
+@gzip_page
+@cache_control(public=True, max_age=SITEMAP_MAX_AGE)
+def sitemap(request, kind, n):
+    try:
+        paths = browse.sitemap(kind, n)
+    except library.Unavailable:
+        return _unavailable(request)
+    except KeyError:
+        raise Http404('No such sitemap.')
+    base = request.build_absolute_uri('/').rstrip('/')
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    if kind == 'books' and n == 1:
+        lines += [f'<url><loc>{escape(base + reverse(name))}</loc></url>'
+                  for name in ('wordbrowser:index', 'wordbrowser:words', 'wordbrowser:books', 'wordbrowser:credits')]
+    lines += [f'<url><loc>{escape(base + path)}</loc></url>' for path in paths]
+    lines.append('</urlset>')
+    return HttpResponse('\n'.join(lines), content_type='application/xml; charset=utf-8')
 
 
 # ----------------------------------------------------------------------- API

@@ -14,6 +14,8 @@ urlpatterns = [
     path('api/book/<str:key>/first/<slug:name>/', views.api_first, name='api_first'),
     path('api/word/uses/', views.api_word_uses, name='api_word_uses'),
     path('api/word/rows/', views.api_word_rows, name='api_word_rows'),
+    path('sitemap.xml', views.sitemap_index, name='sitemap_index'),
+    path('sitemap-<slug:kind>-<int:n>.xml', views.sitemap, name='sitemap'),
     path('word/<path:lemma>/', views.word, name='word'),
     path('<str:key>/', views.book, name='book'),
 ]

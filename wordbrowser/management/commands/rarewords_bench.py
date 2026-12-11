@@ -99,6 +99,8 @@ class Command(BaseCommand):
             (f'word: middling ({ordinary})', reverse('wordbrowser:word', args=[ordinary])),
             (f'word: books by year, last page (or 200) ({common})',
              reverse('wordbrowser:word', args=[common]) + f'?sort=year&page={max((page["rare"]["books"] + 49) // 50, 1)}'),
+            (f'word: books with text, by uses, page 5 ({common})',
+             reverse('wordbrowser:word', args=[common]) + '?kind=text&page=5'),
         ]
         calls = [
             ('api list: biggest book, page 1', lambda: library.list_page(big['slug'], 'words')),

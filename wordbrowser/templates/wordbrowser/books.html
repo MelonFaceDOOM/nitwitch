@@ -24,18 +24,20 @@
     </form>
     <p class="mn-toolbar-row rw-written"><span class="mn-filter-label">Written</span>
       <span class="rw-seg">{% for c in centuries %}<a class="rw-seg-item{% if c.active %} is-active{% endif %}" href="{{ c.url }}">{{ c.label }}</a>{% endfor %}</span></p>
+    <p class="mn-toolbar-row"><span class="mn-filter-label">Show</span>
+      <span class="rw-seg">{% for k in kinds %}<a class="rw-seg-item{% if k.active %} is-active{% endif %}" href="{{ k.url }}">{{ k.label }}</a>{% endfor %}</span></p>
   </div>
   <p class="rw-listhead">
-    <span>{% if found.total %}{% if found.pages > 1 %}{{ found.first }}–{{ found.last }} of {% endif %}{{ found.total_fmt }} book{{ found.total|pluralize }}{% if found.query %} matching “{{ found.query }}”{% endif %}{% if found.written %} written in the {{ found.written }}{% endif %}{% else %}No books{% if found.query %} match “{{ found.query }}”{% endif %}{% endif %}</span>
+    <span>{% if found.total %}{% if found.pages > 1 %}{{ found.first }}–{{ found.last }} of {% endif %}{{ found.total_fmt }} book{{ found.total|pluralize }}{% if found.kind == 'text' %} with text{% elif found.kind == 'counts' %} known by word counts{% endif %}{% if found.query %} matching “{{ found.query }}”{% endif %}{% if found.written_label %} written {% if found.written_label|first == 'B' %}{{ found.written_label|lower }}{% else %}in the {{ found.written_label }}{% endif %}{% endif %}{% else %}No books{% if found.query %} match “{{ found.query }}”{% endif %}{% endif %}</span>
   </p>
   <div class="rw-rows">
     {% for row in found.rows %}
     <article class="rw-row">
       <p class="rw-row-head">
         <a class="rw-row-title" href="{% url 'wordbrowser:book' row.key %}">{{ row.title }}</a>
-        <span class="rw-row-n">{{ row.words }} rare word{{ row.words|pluralize }} &middot; {{ row.phrases }} phrase{{ row.phrases|pluralize }} &middot; {{ row.senses }} old meaning{{ row.senses|pluralize }}</span>
+        <span class="rw-row-n">{{ row.words }} rare word{{ row.words|pluralize }}{% if row.kind == 'counts' %} &middot; <span title="Known from HathiTrust’s word counts; the text is not in the library">word counts</span>{% else %} &middot; {{ row.phrases }} phrase{{ row.phrases|pluralize }} &middot; {{ row.senses }} old meaning{{ row.senses|pluralize }}{% endif %}</span>
       </p>
-      <p class="rw-row-by">{{ row.author }}{% if row.author and row.year %}, {% endif %}{% if row.year %}{% if row.approximate %}c. {% endif %}{{ row.year }}{% endif %}</p>
+      <p class="rw-row-by">{{ row.author }}{% if row.author and row.when %}, {% endif %}{{ row.when }}</p>
     </article>
     {% endfor %}
   </div>

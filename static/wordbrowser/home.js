@@ -27,7 +27,7 @@
     const a = el('a');
     a.href = cfg.urls.book.replace('KEY', encodeURIComponent(row.key));
     a.append(el('b', '', row.title));
-    a.append(el('span', 'rw-suggest-n', [row.author, row.year].filter(Boolean).join(', ')));
+    a.append(el('span', 'rw-suggest-n', [row.author, row.when].filter(Boolean).join(', ')));
     return a;
   }
 

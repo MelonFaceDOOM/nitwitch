@@ -40,10 +40,15 @@ DOTS_MAX = 300           # more dots than this and the chart shows bars only
 MORE_ROWS = 50           # books of one meaning loaded at a time after the first BOOKS_SHOWN
 BOOKS_PAGE = 50          # books a page in the Books section
 BOOKS_ORDERS = {'uses': 'Most uses', 'year': 'By year'}
+BOOKS_KINDS = {'': 'All', 'text': 'With text', 'counts': 'Word counts'}
 
 
 def plural(n: int, one: str, many: str | None = None) -> str:
-    return f'{n} {one if n == 1 else (many or one + "s")}'
+    return f'{n:,} {one if n == 1 else (many or one + "s")}'
+
+
+def _span(lo: int, hi: int) -> str:
+    return library.year_text(lo) if lo == hi else f'{library.year_text(lo)}–{library.year_text(hi)}'
 
 
 def _years(rows: list[dict]) -> str:
@@ -51,7 +56,7 @@ def _years(rows: list[dict]) -> str:
     if not years:
         return ''
     lo, hi = min(years), max(years)
-    return str(lo) if lo == hi else f'{lo}–{hi}'
+    return _span(lo, hi)
 
 
 # ------------------------------------------------------------------ grouping
@@ -62,7 +67,7 @@ def _listed(book: dict) -> dict:
     year = library.year_of(book)
     approximate = book.get('year_from') == 'author'
     return {'slug': book['slug'], 'key': book['key'], 'title': title, 'author': book['author'] or '',
-            'year': year, 'when': (f'c. {year}' if approximate else str(year)) if year else ''}
+            'year': year, 'when': (('c. ' if approximate else '') + library.year_text(year)) if year else ''}
 
 
 def _row(book: dict, places: list[int], **extra) -> dict:
@@ -124,8 +129,10 @@ def _rare_groups(page: dict) -> list[dict]:
                     note=_note(len(places), book['count'], split['judged'], split['state'], many),
                     state=split['state'], **common))
         else:
-            # One use judged (or none): the whole book sits under that meaning.
+            # One use judged, or the word's usual definition from its record, or nothing
+            # asked: the whole book sits under that meaning.
             places = _ordered(list(range(book['count'])), at)
+            state = 'record' if fitted.get('by') == 'record' else 'first' if fitted else 'unchecked'
             if fitted.get('n'):
                 key, meaning = (fitted.get('of') or '', fitted['gloss']), fitted
             elif not fitted and page['gloss']:
@@ -134,7 +141,7 @@ def _rare_groups(page: dict) -> list[dict]:
             else:
                 key, meaning = NONE, None
             add(key, meaning,
-                _row(listed, places, unsure=[], note=plural(book['count'], 'use'), state='first', **common))
+                _row(listed, places, unsure=[], note=plural(book['count'], 'use'), state=state, **common))
     return _finish(list(groups.values()), 'r')
 
 
@@ -243,11 +250,12 @@ def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, e
             'x': _pct(x(row['year'])), 'n': n,
             'r': f"{min(10, 3.2 + 2.2 * math.sqrt(max(n - 1, 0))):.1f}",
             'href': f"{group['key']}-{row['key']}",
-            'title': f"{row['title']}, {row['year']}: {plural(n, what)}",
+            'title': f"{row['title']}, {library.year_text(row['year'])}: {plural(n, what)}",
         } for row, n, group in uses.values()), key=lambda d: -d['n'])  # small dots on top
     dots = sum(len(lane['dots']) for lane in lanes)
+    no_dots = '' if groups else 'counts'
     if not every_book or dots > DOTS_MAX:
-        lanes, dots = [], 0
+        lanes, dots, no_dots = [], 0, no_dots or 'many'
     for i, lane in enumerate(lanes):
         lane['cy'] = f'{bars + i * U + U / 2:.1f}'
 
@@ -268,9 +276,9 @@ def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, e
 
     step = next(step for step in (50, 100, 200, 500, 1000) if (hi - lo) / step <= 10)  # at most ten labels
     axis = height - U
-    ticks = [{'x': _pct(x(year)), 'year': year} for year in range(-(-lo // step) * step, hi + 1, step)]
+    ticks = [{'x': _pct(x(year)), 'year': library.year_text(year)} for year in range(-(-lo // step) * step, hi + 1, step)]
     return {
-        'id': chart_id, 'lanes': lanes, 'dots': dots, 'height': height, 'hatch_height': height - U,
+        'id': chart_id, 'lanes': lanes, 'dots': dots, 'no_dots': no_dots, 'height': height, 'hatch_height': height - U,
         'rules': [bars + i * U + .5 for i in range(len(lanes) + 1)],
         'spans': spans, 'ticks': ticks, 'axis': axis, 'axis_text': axis + 19,
         'tick_end': axis + 5,
@@ -283,10 +291,11 @@ def _summary(rare: dict | None, old: dict | None) -> str:
     parts = []
     if rare:
         what = 'A phrase' if rare['phrase'] else 'A rare word'
-        meanings = sum(1 for g in rare['groups'] if not g['none'])
+        meanings = sum(1 for g in rare['groups'] if not g['none'] and not g.get('general'))
         when = f", {rare['years']}" if rare['years'] else ''
-        parts.append(f"{what}, used {plural(rare['uses'], 'time')} in {plural(rare['books'], 'book')}{when}, "
-                     f"in {plural(meanings, 'meaning')}.")
+        counted = f" ({rare['by_counts']:,} of them known by word counts)" if rare['by_counts'] else ''
+        parts.append(f"{what}, used {plural(rare['uses'], 'time')} in {plural(rare['books'], 'book')}{counted}{when}"
+                     + (f", in {plural(meanings, 'meaning')}." if meanings > 1 else '.'))
     if old:
         when = f", {old['years']}" if old['years'] else ''
         meanings = plural(len(old['groups']), 'meaning')
@@ -301,17 +310,22 @@ def _summary(rare: dict | None, old: dict | None) -> str:
 
 def _section(groups: list[dict], timeline: list[dict], chart_id: str, what: str,
              totals: dict | None = None) -> dict | None:
-    if not groups:
+    """One part of the page. With ``totals`` (the rare-word part) it is there
+    even with no groups: a word only books known by word counts use."""
+    if not groups and not totals:
         return None
     rows = {r['slug']: r for g in groups for r in g['rows']}
     books = totals['books'] if totals else len(rows)
+    with_text = totals['with_text'] if totals else books
     return {
         'groups': groups,
         'books': books,
+        'with_text': with_text,
+        'by_counts': books - with_text,
         'listed': len(rows),
         'uses': totals['uses'] if totals else sum(r['count'] for r in rows.values()),
         'years': totals['years'] if totals else _years(list(rows.values())),
-        'chart': _chart(groups, timeline, chart_id, what, every_book=len(rows) >= books),
+        'chart': _chart(groups, timeline, chart_id, what, every_book=len(rows) >= with_text),
     }
 
 
@@ -328,10 +342,13 @@ def _keys(store, slugs: set[str]) -> dict[str, str]:
 @functools.lru_cache(maxsize=512)
 def _build(ver: str, lemma: str) -> dict | None:
     with library.open_store() as store:
-        page = store.page(lemma, order='uses', limit=BOOKS_READ)
+        page = store.page(lemma, order='uses', limit=0)
         if page is None:
             return None
-        summary = store.word_summary(lemma) if page['books'] else None
+        with_text = page['totals']['books'] - page['totals'].get('books_by_counts', 0)
+        # Meanings come only from books with text: a book known by word counts has no sentences to judge.
+        page['books'] = store.word_books(lemma, 'uses', limit=BOOKS_READ, kind='text')[1] if with_text else []
+        summary = store.word_summary(lemma) if page['totals']['books'] else None
         old_data = page['old_meanings']
         keys = _keys(store, {book['slug'] for book in old_data['books']}) if old_data else {}
 
@@ -339,14 +356,15 @@ def _build(ver: str, lemma: str) -> dict | None:
     if summary:
         first = [entry['first_year'] for entry in summary['lists'] if entry['first_year'] and entry['first_year'] < 9999]
         last = [entry['last_year'] for entry in summary['lists'] if entry['last_year'] and entry['last_year'] < 9999]
-        span = (str(min(first)) if min(first) == max(last) else f'{min(first)}–{max(last)}') if first and last else ''
+        span = _span(min(first), max(last)) if first and last else ''
         rare = _section(_rare_groups(page), page['timeline'], 'rare', 'use',
-                        {'books': page['totals']['books'], 'uses': page['totals']['uses'], 'years': span})
+                        {'books': page['totals']['books'], 'with_text': with_text,
+                         'uses': page['totals']['uses'], 'years': span})
     if rare:
-        rare['phrase'] = all(r['list'] == 'phrases' for g in rare['groups'] for r in g['rows'])
+        rare['phrase'] = all(entry['list'] == 'phrases' for entry in summary['lists'])
         states = {r['slug']: r['state'] for g in rare['groups'] for r in g['rows']}
-        rare['some'] = sum(1 for state in states.values() if state == 'some')
-        rare['first'] = sum(1 for state in states.values() if state == 'first')
+        for state in ('some', 'first', 'record', 'unchecked'):
+            rare[state] = sum(1 for found in states.values() if found == state)
     old = _section(_old_groups(old_data, keys), old_data['timeline'], 'old', 'checked use') if old_data else None
     if not rare and not old:
         return None
@@ -408,25 +426,27 @@ def rows(lemma: str, meaning: str, offset: int) -> dict:
 
 
 @functools.lru_cache(maxsize=512)
-def _books(ver: str, lemma: str, order: str, page: int) -> dict:
+def _books(ver: str, lemma: str, order: str, kind: str, page: int) -> dict:
     from .browse import _paged
     with library.open_store() as store:
-        total, _ = store.word_books(lemma, order, limit=0, details=False)
+        total, _ = store.word_books(lemma, order, limit=0, details=False, kind=kind or None)
         paging = _paged(total, page)
-        _, found = store.word_books(lemma, order, limit=BOOKS_PAGE, offset=paging['offset'], details=False)
+        _, found = store.word_books(lemma, order, limit=BOOKS_PAGE, offset=paging['offset'], details=False,
+                                    kind=kind or None)
     rows = []
     for book in found:
         listed = _listed(book)
         rows.append({'key': listed['key'], 'url': reverse('wordbrowser:book', args=[listed['key']]),
                      'title': listed['title'], 'by': ', '.join(x for x in (listed['author'], listed['when']) if x),
                      'uses': book['count'], 'counts': book['kind'] == 'counts'})
-    return {'order': order, 'total': total, 'rows': rows, **paging}
+    return {'order': order, 'kind': kind, 'total': total, 'rows': rows, **paging}
 
 
-def books(lemma: str, order: str, page: int) -> dict:
+def books(lemma: str, order: str, kind: str, page: int) -> dict:
     """One page of every book that uses a word (``BOOKS_PAGE`` a page), by
-    uses or by year."""
-    return _books(library.version(), lemma, order if order in BOOKS_ORDERS else 'uses', page)
+    uses or by year, of either kind or only those with text or by counts."""
+    return _books(library.version(), lemma, order if order in BOOKS_ORDERS else 'uses',
+                  kind if kind in BOOKS_KINDS else '', page)
 
 
 SENTENCES = 10
