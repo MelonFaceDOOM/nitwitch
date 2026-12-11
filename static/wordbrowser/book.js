@@ -69,6 +69,7 @@
     box.append(sentenceNode(use));
     const where = el('p', 'rw-where');
     const title = use.title || ('Section ' + (use.section + 1));
+    if (use.full_title && use.full_title !== use.title) where.title = use.full_title;
     where.append(title + ' · ' + Math.round(use.pos * 100) + '% through ');
     if (use.before || use.after) {
       const toggle = el('button', 'mn-link-btn rw-context-toggle', 'more context');

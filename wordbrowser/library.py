@@ -376,6 +376,22 @@ def list_page(slug: str, name: str, cutoff: float | None = None, offset: int = 0
 
 # ---------------------------------------------------------------- sentences
 
+PLACE_MAX = 60   # characters of a section's name shown under a sentence
+
+
+def place_name(title: str | None) -> str:
+    """A section's name short enough for the line under a sentence. Some names are several
+    headings joined with ': ' (a part and its chapter, or a title page the build took in):
+    a long one keeps its last heading, or failing that is cut."""
+    title = ' '.join((title or '').split())
+    if len(title) <= PLACE_MAX:
+        return title
+    last = title.rsplit(': ', 1)[-1]
+    if 0 < len(last) <= PLACE_MAX:
+        return last
+    return title[:PLACE_MAX - 1].rsplit(' ', 1)[0].rstrip(' :;,.') + '…'
+
+
 def _clean_use(use: dict, title: str | None) -> dict | None:
     if _TRADEMARK.search(use['sentence']):
         return None
@@ -386,7 +402,8 @@ def _clean_use(use: dict, title: str | None) -> dict | None:
         'after': '' if _TRADEMARK.search(use['after']) else use['after'],
         'pos': use['pos'],
         'section': use['section'],
-        'title': title or '',
+        'title': place_name(title),
+        'full_title': title or '',
     }
 
 

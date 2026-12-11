@@ -539,6 +539,14 @@ class LaterBooksTests(TestCase):
         provender = next(e for e in data['entries'] if e['lemma'] == 'provender')
         self.assertEqual((provender['pages'], provender['first'], provender['places']), ([[3, 2], [7, 1]], None, 2))
 
+    def test_long_section_names_are_shortened(self):
+        self.assertEqual(library.place_name('CHAPTER I. Mrs. Rachel Lynde Is Surprised'), 'CHAPTER I. Mrs. Rachel Lynde Is Surprised')
+        self.assertEqual(library.place_name('VOLUME LXXV: July to December, 1923: THE DIAL PUBLISHING COMPANY: BY VIRGINIA WOOLF'),
+                         'BY VIRGINIA WOOLF')
+        cut = library.place_name('CHAPTER IV. WHY THE KINGDOM OF DARIUS, CONQUERED BY ALEXANDER, DID NOT REBEL AGAINST')
+        self.assertTrue(cut.endswith('…') and len(cut) <= library.PLACE_MAX, cut)
+        self.assertEqual(library.place_name(None), '')
+
     def test_hathi_view_by_rights(self):
         self.assertEqual([library.hathi_view({'rights': r}) for r in ('pd', 'pdus', 'ic', 'und', None)],
                          ['full', 'us', 'search', 'search', 'search'])

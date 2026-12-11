@@ -47,6 +47,7 @@
     const box = el('div', 'rw-use');
     box.append(sentenceNode(use));
     const where = el('p', 'rw-where');
+    if (use.full_title && use.full_title !== use.title) where.title = use.full_title;
     where.append((use.title || ('Section ' + (use.section + 1))) + ' · ' + Math.round(use.pos * 100) + '% through');
     if (use.unsure) {
       const mark = el('span', 'wp-unsure', ' · uncertain');
