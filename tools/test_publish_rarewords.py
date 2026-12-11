@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import shlex
 import re
 import subprocess
 import sys
@@ -338,6 +339,10 @@ class ReleaseServer:
         self.can_move = True
         self.free = 10 ** 12
         self.corrupt = False
+        self.unmarked = False                    # the library folder holds other things and no mark
+        self.marked = False
+        self.previous = None                     # folder the `previous` link points at
+        self.removals = ''                       # what `rarewords_install --removals` lists
         self.log, self.sent, self.linked, self.installs, self.restarts = [], [], [], 0, 0
         self.stamp = OLD
         self.head = OLD
@@ -364,10 +369,17 @@ class ReleaseServer:
             return 0, HOME
         if 'ps -o user=' in cmd:
             return 0, 'yes\n'
+        if cmd.endswith('rarewords_install --removals'):
+            return 0, self.removals
         if 'rarewords_install --help' in cmd:
             return 0, 'yes\n' if self.can_move else 'no\n'
         if m := re.fullmatch(r'if test -[fxd] (\S+); then echo yes; else echo no; fi', cmd):
             return 0, 'yes\n'
+        if '.rarewords-releases' in cmd and 'ls -A' in cmd:
+            return 0, 'no\n' if self.unmarked else 'yes\n'
+        if cmd.startswith('mkdir -p') and cmd.endswith('/.rarewords-releases'):
+            self.marked = True
+            return 0, ''
         if 'print(settings.RAREWORDS_LIBRARY)' in cmd:
             return 0, self.setting + '\n'
         if cmd.startswith('f=$(readlink -f') and 'manifest.json' in cmd:
@@ -424,9 +436,15 @@ class ReleaseServer:
             for path in [p for p in self.files if p.startswith(staging + '/')]:
                 self.files[target + path[len(staging):]] = self.files.pop(path)
             self.manifests[target] = self.manifests.pop(f'{staging}/manifest.json')
-            self.live = target
+            assert self.marked, 'a release was written into an unmarked folder'
+            self.previous, self.live = self.live, target
             self.installs += 1
             self.order.append('install')
+            return 0, ''
+        if cmd.endswith('rarewords_install --rollback'):
+            assert self.previous, 'no previous release'
+            self.live, self.previous = self.previous, self.live
+            self.order.append('rollback')
             return 0, ''
         if cmd.startswith('curl '):
             return 0, '200 0.01s\n'
@@ -472,6 +490,59 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(s.order, ['install', 'reload'])  # new workers only once the release is live
         self.assertEqual(s.stamp, NEW)
         self.assertEqual(sum(c.startswith('curl ') for c in s.log), 9)
+
+    def test_shows_which_releases_the_install_removes(self):
+        self.server.removals = '2026-12-20\ntrial-9\n'
+        self.assertEqual(self.publish(self.first(), '--check'), 0, self.output)
+        self.assertIn('will remove older releases 2026-12-20, trial-9', self.output)
+
+    def test_unsafe_options_are_refused(self):
+        folder = self.first()
+        for bad in ('https://x/$(touch${IFS}marker)', 'https://x/`id`', 'https://x/a;b', "https://x/a'b",
+                    'https://x/a b', 'ftp://x/', 'http://-x/', 'https://x/a/../b'):
+            with self.subTest(url=bad), self.assertRaises(SystemExit):
+                pr.parse_args([str(folder), '--commit', 'f412349', '--library', LINK, '--warm-url', bad])
+        for bad in ('/home/melon/x/../../current', '/home/melon/./current', '/home/melon//current', '/home/melon/current/',
+                    '/current'):
+            with self.subTest(library=bad), self.assertRaises(SystemExit):
+                pr.parse_args([str(folder), '--commit', 'f412349', '--library', bad])
+        for bad in ('-oProxyCommand=calc', '--', '-p22'):
+            with self.subTest(host=bad):
+                self.assertEqual(self.publish(folder, f'--host={bad}'), 1)
+                self.assertIn('is not an ssh destination', self.output)
+        self.assertEqual(self.server.log, [])  # nothing reached the server
+
+    def test_warm_up_keeps_the_address_out_of_the_shell(self):
+        self.assertEqual(self.publish(self.first(), '--warm-url', 'https://example.test/rare_words~/'), 0, self.output)
+        curls = [c for c in self.server.log if c.startswith('curl ')]
+        self.assertEqual(curls[0], "curl -sS -o /dev/null -w '%{http_code} %{time_total}s %{url_effective}\\n' "
+                                   "'https://example.test/rare_words~/'")
+        for cmd in curls:
+            self.assertEqual(shlex.split(cmd)[-1].startswith('https://example.test/rare_words~'), True)
+
+    def test_a_folder_in_other_use_is_never_written_into(self):
+        self.server.unmarked = True
+        self.assertEqual(self.publish(self.first()), 1)
+        self.assertIn('not marked as a rare words library folder', self.output)
+        self.assertEqual((self.server.sent, self.server.installs), ([], 0))
+
+    def test_rollback_switches_back_without_sending(self):
+        self.assertEqual(self.publish(self.first()), 0, self.output)
+        second = self.release('2027-02-01', {'library': ('index.sqlite', b'index two'),
+                                             'text-0001': ('text-0001.sqlite', b'books one to four thousand'),
+                                             'text-0002': ('text-0002.sqlite', b'the next four thousand')})
+        self.assertEqual(self.publish(second), 0, self.output)
+        sent, lines = len(self.server.sent), []
+        code = pr.main(['--rollback', '--env-file', str(self.env), '--library', LINK,
+                        '--warm-url', 'https://example.test/rarewords/'], execute=self.server, out=lines.append)
+        output = '\n'.join(lines)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.server.live, f'{LIBDIR}/releases/2027-01-01')
+        self.assertIn('live: release 2027-01-01', output)
+        self.assertEqual(len(self.server.sent), sent)  # nothing sent
+        self.assertNotIn('pip install', '\n'.join(self.server.log[-15:]))
+        with self.assertRaises(SystemExit):  # --rollback only switches back
+            pr.parse_args(['--rollback', '--commit', 'f412349', '--library', LINK])
 
     def test_unchanged_files_are_linked_not_sent(self):
         self.assertEqual(self.publish(self.first()), 0, self.output)

@@ -17,10 +17,19 @@ library's files and a ``manifest.json`` naming each with its size and sha256
 
 Either way the release is opened the way the site will open it, and refused,
 leaving nothing behind, if the site cannot read it. Then the symlink is
-switched in one atomic step. Running workers pick the new release up on their
-next request (the library version changes with it), so nothing needs
-restarting. Older releases are kept for rollback: run the command again with
-one of them.
+switched in one atomic step, and ``previous`` (beside it) is pointed at the
+release that was live. Running workers pick the new release up on their next
+request (the library version changes with it), so nothing needs restarting.
+
+    python manage.py rarewords_install --rollback      # back to the previous release
+
+swaps the two links back. Older releases are kept (``--keep``); to go further
+back, install one of them by its folder.
+
+The folder holding the symlink is marked as a library folder
+(``.rarewords-releases``) the first time; the command refuses to write into a
+folder that has other things in it and no mark, so a mistyped
+RAREWORDS_LIBRARY cannot fill some other folder.
 """
 
 import hashlib
@@ -37,6 +46,31 @@ from django.core.management.base import BaseCommand, CommandError
 from wordbrowser import library
 
 _NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+MARK = '.rarewords-releases'   # in the folder that holds the live link and releases/
+PREVIOUS = 'previous'          # link beside the live one: the release that was live before
+
+
+def claim_folder(folder: Path) -> None:
+    """Make `folder` a library folder, or refuse if it is some other folder already in use."""
+    if folder.is_dir() and not (folder / MARK).exists() and any(folder.iterdir()):
+        raise CommandError(
+            f'{folder} has other things in it and is not marked as a rare words library folder ({MARK}). '
+            f'Check RAREWORDS_LIBRARY; if this is the right folder, create the mark: touch {folder / MARK}')
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / MARK).touch()
+
+
+def point(link: Path, target: Path) -> None:
+    """Point `link` at `target` (relative, so the folder can move) in one atomic step.
+    Refuses to replace anything there that is not a link."""
+    tmp = link.parent / f'.{link.name}.new'
+    for path in (link, tmp):
+        if path.exists() and not path.is_symlink():
+            raise CommandError(f'{path} is not a symlink; move it aside first (the command manages a symlink there)')
+    if tmp.is_symlink():
+        tmp.unlink()
+    os.symlink(os.path.relpath(Path(target).resolve(), link.parent.resolve()), tmp)
+    os.replace(tmp, link)
 
 
 def sha256_of(path: Path) -> str:
@@ -47,24 +81,62 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def releases_in(folder: Path) -> list[Path]:
+    """Finished releases under folder/releases, newest first: by when each arrived (its manifest,
+    which is written last), not by name. Not an upload in progress (``.<name>.upload``,
+    ``<name>.partial``), nor a link."""
+    found = [p for p in (folder / 'releases').iterdir()
+             if not p.is_symlink() and p.is_dir() and not p.name.startswith('.') and not p.name.endswith('.partial')
+             and (p / library.MANIFEST).is_file()] if (folder / 'releases').is_dir() else []
+    return sorted(found, key=lambda p: ((p / library.MANIFEST).stat().st_mtime_ns, p.name), reverse=True)
+
+
+def to_remove(folder: Path, live: Path | None, previous: Path | None, keep: int, incoming: int = 0) -> list[Path]:
+    """Releases past the newest `keep` (the live one and the previous one count, and are never removed).
+    ``incoming``: releases not here yet that will be live and count too (when listing before an install)."""
+    spared = {p.resolve() for p in (live, previous) if p is not None}
+    others = [p for p in releases_in(folder) if p.resolve() not in spared]
+    room = max(keep - len(spared) - incoming, 0)
+    return others[room:]
+
+
+def linked(link: Path) -> Path | None:
+    return link.resolve() if link.is_symlink() and link.exists() else None
+
+
 class Command(BaseCommand):
     help = 'Check a rarewords release (or make one from a library file) and make it the live one.'
 
     def add_arguments(self, parser):
-        parser.add_argument('source', help='a release folder with a manifest.json, or a library .sqlite file')
+        parser.add_argument('source', nargs='?', help='a release folder with a manifest.json, or a library .sqlite file')
+        parser.add_argument('--rollback', action='store_true',
+                            help='make the previous release live again (the two links swap)')
+        parser.add_argument('--removals', action='store_true',
+                            help='only list the releases the next install would remove (with this --keep), one a line')
         parser.add_argument('--name', help='name for a release made from a file (default: the date and time)')
         parser.add_argument('--move', action='store_true',
                             help='move a release folder into place instead of copying it (it must be on the same disk)')
         parser.add_argument('--keep', type=int, default=3,
-                            help='installed releases to keep, the live one included (default 3)')
+                            help='installed releases to keep, the live and previous ones included (default 3)')
 
-    def handle(self, source, name, keep, move=False, **options):
-        source = Path(source).expanduser().resolve()
+    def handle(self, source, name, keep, move=False, rollback=False, removals=False, **options):
         link = Path(settings.RAREWORDS_LIBRARY)
         folder = link.parent
-        folder.mkdir(parents=True, exist_ok=True)
-        if link.exists() and not link.is_symlink():
-            raise CommandError(f'{link} is not a symlink; move it aside first (the command manages a symlink there)')
+        if removals:
+            # After the next install, what is live now becomes the previous release.
+            for old in to_remove(folder, None, linked(link), keep, incoming=1):
+                self.stdout.write(old.name)
+            return
+        if bool(source) == rollback:
+            raise CommandError('give a release folder or library file, or --rollback (not both)')
+        claim_folder(folder)
+        # Before anything moves: every link this command may replace must be a link (or absent).
+        for path in (link, folder / PREVIOUS, folder / f'.{link.name}.new', folder / f'.{PREVIOUS}.new'):
+            if path.exists() and not path.is_symlink():
+                raise CommandError(f'{path} is not a symlink; move it aside first (the command manages a symlink there)')
+        if rollback:
+            return self._rollback(link)
+        source = Path(source).expanduser().resolve()
         releases = folder / 'releases'
         releases.mkdir(exist_ok=True)
         if source.is_dir():
@@ -74,19 +146,29 @@ class Command(BaseCommand):
         else:
             raise CommandError(f'nothing at {source}')
 
-        tmp = folder / f'.{link.name}.new'
-        if tmp.is_symlink() or tmp.exists():
-            tmp.unlink()
-        os.symlink(target.relative_to(folder), tmp)  # relative, so the folder can move
-        os.replace(tmp, link)
+        was = linked(link)
+        if was is not None and was != target.resolve():
+            point(folder / PREVIOUS, was)
+        point(link, target)
         self.stdout.write(self.style.SUCCESS(f'Live: {link} -> {target.relative_to(folder)} ({works} works)'))
 
-        # Newest first by name (release names carry their date).
-        others = sorted((p for p in releases.iterdir() if p.is_dir() and not p.name.startswith('.') and p != target),
-                        reverse=True)
-        for old in others[max(keep - 1, 0):]:
+        for old in to_remove(folder, target, linked(folder / PREVIOUS), keep):
             shutil.rmtree(old)
             self.stdout.write(f'Removed releases/{old.name}')
+
+    def _rollback(self, link: Path):
+        previous = link.parent / PREVIOUS
+        if not previous.is_symlink() or not previous.exists():
+            raise CommandError(f'no previous release to go back to ({previous}); install an older one by its folder')
+        if not link.is_symlink() or not link.exists():
+            raise CommandError(f'{link} points at no release')
+        back, was = previous.resolve(), link.resolve()
+        self._verify(back, self._manifest(back))  # still whole, and readable by this site
+        works = self._check(back)
+        point(link, back)
+        point(previous, was)
+        self.stdout.write(self.style.SUCCESS(
+            f'Live: {link} -> releases/{back.name} ({works} works); previous -> releases/{was.name}'))
 
     # ------------------------------------------------------------------ a release folder
 

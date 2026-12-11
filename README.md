@@ -323,8 +323,10 @@ Its steps:
 
 1. **preflight**: reads the manifest and checks each local file is there at
    its size. It checks the site code can install release folders, and that
-   `--library` is the site's own `RAREWORDS_LIBRARY`. It reads which release
-   is live and checks there is room on that disk.
+   `--library` is the site's own `RAREWORDS_LIBRARY`. Its folder must be new,
+   empty or marked as a library folder (`.rarewords-releases`, made by the
+   first upload), so a wrong path never gets written into. It reads which
+   release is live and checks there is room on that disk.
 2. **package**: as below (`git fetch`, fast-forward, `pip install`), but
    without the reload.
 3. **upload**: sends each file into `releases/.<name>.upload/`, beside the
@@ -334,8 +336,9 @@ Its steps:
    checked by sha256 on the server and renamed. The manifest goes last. An
    interrupted upload keeps what arrived.
 4. **install**: `rarewords_install --move` checks every file and opens the
-   release, then moves it into `releases/<name>/` and swaps the symlink. It
-   doesn't copy anything or restart the site.
+   release, then moves it into `releases/<name>/` and swaps the symlink.
+   `previous`, beside it, now points at the release that was live. It doesn't
+   copy anything or restart the site.
 5. **reload**: HUPs gunicorn if the package changed, now that the release it
    needs is live.
 6. **warm**: with `--warm-url`, it asks for the landing, Words and Books
@@ -343,6 +346,20 @@ Its steps:
 
 Running it again for a release that's already live changes nothing. `--dry-run`
 and `--check` work as below.
+
+**Going back.** To make the previous release live again (nothing is sent, and the
+package is left as it is):
+
+```powershell
+python tools/publish_rarewords.py --rollback --library /home/melon/rarewords-library/current --warm-url https://<site>/rarewords/
+```
+
+It runs `manage.py rarewords_install --rollback` on the server, which checks
+that release again and swaps `current` and `previous`; running it twice goes
+forward again. To go further back, run `rarewords_install` on the server with
+an older folder under `releases/`. Three are kept: the live one, the previous one and the newest other (by when it arrived, not by name). Preflight lists any the install will remove, so `--check` shows every delete before a real run. The package isn't
+rolled back: a newer package reads an older release of the same format, and
+the rollback refuses a release the site can't open.
 
 **The first release folder (once).** The site's current library is a file
 behind `/mnt/md0/rarewords/library.sqlite`, which this code can no longer

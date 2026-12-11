@@ -661,7 +661,7 @@ class InstallCommandTests(SimpleTestCase):
         from django.core.management import call_command
         out = StringIO()
         with self.settings(RAREWORDS_LIBRARY=self.live):
-            call_command('rarewords_install', source, *args, stdout=out)
+            call_command('rarewords_install', *(a for a in (source, *args) if a), stdout=out)
         return out.getvalue()
 
     def uploaded(self, name='r1'):
@@ -670,6 +670,7 @@ class InstallCommandTests(SimpleTestCase):
         built = self.make_release(name)
         staging = os.path.join(os.path.dirname(self.live), 'releases', f'.{name}.upload')
         os.makedirs(os.path.dirname(staging), exist_ok=True)
+        open(os.path.join(os.path.dirname(self.live), '.rarewords-releases'), 'a').close()  # the tool marks the folder
         shutil.move(built, staging)
         return staging
 
@@ -684,6 +685,86 @@ class InstallCommandTests(SimpleTestCase):
         self.assertFalse(os.path.exists(staging))
         self.assertEqual(os.path.realpath(self.live),
                          os.path.realpath(os.path.join(os.path.dirname(self.live), 'releases', 'r1')))
+
+    def test_clean_up_leaves_uploads_in_progress(self):
+        try:
+            os.symlink('x', os.path.join(self._dir.name, 'probe'))
+        except OSError:
+            self.skipTest('this machine cannot make symlinks')
+        import shutil
+        releases = os.path.join(os.path.dirname(self.live), 'releases')
+        self.run_install(self.uploaded('r1'), '--move')
+        partial = os.path.join(releases, 'r9.partial')  # an upload some other way, mid-way
+        shutil.copytree(os.path.join(releases, 'r1'), partial)
+        self.run_install(self.uploaded('r2'), '--move', '--keep', '1')
+        self.assertTrue(os.path.isdir(os.path.join(releases, 'r1')))  # kept: `previous` points at it
+        output = self.run_install(self.uploaded('r3'), '--move', '--keep', '1')
+        self.assertIn('Removed releases/r1', output)
+        self.assertTrue(os.path.isdir(os.path.join(releases, 'r2')))  # now the previous one
+        self.assertTrue(os.path.isdir(partial))
+        self.assertNotIn('r9.partial', output)
+
+    def test_clean_up_goes_by_age_not_name(self):
+        try:
+            os.symlink('x', os.path.join(self._dir.name, 'probe'))
+        except OSError:
+            self.skipTest('this machine cannot make symlinks')
+        releases = os.path.join(os.path.dirname(self.live), 'releases')
+        for n, name in enumerate(('z-old', 'a-mid', 'm-new')):
+            staged = self.uploaded(name)
+            when = 1_700_000_000 + n * 1000
+            os.utime(os.path.join(staged, 'manifest.json'), (when, when))
+            self.run_install(staged, '--move')
+        # Listed ahead: m-new stays live... until the next install, when it becomes previous.
+        self.assertEqual(self.run_install(None, '--removals').split(), ['z-old'])
+        staged = self.uploaded('b-newest')
+        os.utime(os.path.join(staged, 'manifest.json'), (1_700_009_000, 1_700_009_000))
+        output = self.run_install(staged, '--move')
+        self.assertIn('Removed releases/z-old', output)  # by name it would have been a-mid
+        self.assertEqual(sorted(os.listdir(releases)), ['a-mid', 'b-newest', 'm-new'])
+
+    def test_refuses_to_replace_a_file_with_a_link(self):
+        try:
+            os.symlink('x', os.path.join(self._dir.name, 'probe'))
+        except OSError:
+            self.skipTest('this machine cannot make symlinks')
+        from django.core.management import CommandError
+        self.run_install(self.uploaded('r1'), '--move')
+        notes = os.path.join(os.path.dirname(self.live), 'previous')
+        with open(notes, 'w') as handle:
+            handle.write('not a link')
+        with self.assertRaisesMessage(CommandError, 'is not a symlink'):
+            self.run_install(self.uploaded('r2'), '--move')
+        self.assertEqual(open(notes).read(), 'not a link')
+        self.assertEqual(os.path.basename(os.path.realpath(self.live)), 'r1')
+
+    def test_rollback_swaps_back(self):
+        try:
+            os.symlink('x', os.path.join(self._dir.name, 'probe'))
+        except OSError:
+            self.skipTest('this machine cannot make symlinks')
+        from django.core.management import CommandError
+        folder = os.path.dirname(self.live)
+        self.run_install(self.uploaded('r1'), '--move')
+        with self.assertRaisesMessage(CommandError, 'no previous release'):
+            self.run_install('--rollback')
+        self.run_install(self.uploaded('r2'), '--move')
+        self.assertEqual(os.readlink(os.path.join(folder, 'previous')), os.path.join('releases', 'r1'))
+        output = self.run_install('--rollback')
+        self.assertIn('-> releases/r1', output)
+        self.assertEqual(os.path.basename(os.path.realpath(self.live)), 'r1')
+        self.assertEqual(os.path.basename(os.path.realpath(os.path.join(folder, 'previous'))), 'r2')
+        self.run_install('--rollback')  # and forward again
+        self.assertEqual(os.path.basename(os.path.realpath(self.live)), 'r2')
+
+    def test_refuses_a_folder_in_other_use(self):
+        from django.core.management import CommandError
+        folder = os.path.dirname(self.live)
+        os.makedirs(folder)
+        open(os.path.join(folder, 'notes.txt'), 'w').close()
+        with self.assertRaisesMessage(CommandError, 'not marked as a rare words library folder'):
+            self.run_install(self.make_release('r1'))
+        self.assertEqual(sorted(os.listdir(folder)), ['notes.txt'])
 
     def test_move_refuses_a_damaged_release_and_leaves_it(self):
         from django.core.management import CommandError

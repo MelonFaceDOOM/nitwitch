@@ -79,10 +79,13 @@ DEFAULTS = {
     'staging': '~/rarewords-upload',
     'service': 'gunicorn',
 }
+MARK = '.rarewords-releases'  # marks the folder holding the live link and releases/ (as rarewords_install does)
 STAMP = '.rarewords-commit'  # in the venv: the commit last pip-installed there
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')  # a release's name, as rarewords_install takes it
 COMMIT = re.compile(r'^[0-9a-f]{7,40}$')
+WARM_URL = re.compile(r'https?://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?')
+HOST = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._@:\[\]-]*')  # an ssh destination; never an option ("-o...")
 SERVICE = re.compile(r'^[A-Za-z0-9@._-]+$')
 
 
@@ -123,12 +126,17 @@ def ssh_target(host: str | None, env: dict[str, str]) -> tuple[str, list[str], l
             raise Failed('SSH_PKEY in .env points at no file (check the path)')
         common += ['-i', key]
     port = env.get('SSH_PORT', '').strip()
+    if port and not port.isdigit():
+        raise Failed('SSH_PORT in .env is not a port number')
     if host:
         dest = host
     else:
         if not env.get('SSH_HOST'):
             raise Failed('no server: set SSH_HOST (and SSH_USER) in .env, or pass --host')
         dest = f"{env['SSH_USER']}@{env['SSH_HOST']}" if env.get('SSH_USER') else env['SSH_HOST']
+    if not HOST.fullmatch(dest):
+        # ssh and scp would take a destination starting with "-" as an option (-oProxyCommand=... runs a program).
+        raise Failed(f'{dest!r} is not an ssh destination (user@host or an alias)')
     ssh_opts, scp_opts = list(common), list(common)
     if port and port != '22':
         ssh_opts += ['-p', port]
@@ -465,7 +473,37 @@ class PublishRelease(Publish):
                 raise Failed(f'{local} is missing or not {entry["bytes"]:,} bytes, as the manifest says')
             total += entry['bytes']
         self.out(f'    release {name}: {len(files)} files, {total / 1e9:.2f} GB, format {self.manifest.get("format")}')
+        self.check_server(package=not a.skip_package)
 
+        self.live = self.live_manifest()
+        live_name = (self.live or {}).get('name')
+        self.out(f'    now: live release {live_name or "none (or a library file)"}')
+        self.already_live = live_name == name
+        if self.already_live:
+            self.out(f'    {name} is already live')
+            return
+        # The install deletes the oldest releases past --keep: say which, before anything is approved.
+        py = f'{q(s.path(a.venv))}/bin/python'
+        gone = s.read(f'cd {q(s.path(a.site))} && {py} manage.py rarewords_install --removals')
+        if gone is not None:
+            names = gone.split()
+            self.out('    the install will remove older release' + ('s ' + ', '.join(names) if len(names) > 1 else
+                     f' {names[0]}' if names else 's: none') + ' (it keeps the live, the previous and the newest other)')
+        reused = sum(entry['bytes'] for key, entry in files.items() if self.same_as_live(key))
+        need = total - reused
+        # The folder may not exist yet (a first release): ask about the nearest one that does.
+        free = s.read(f'd={q(self.folder)}; while [ ! -d "$d" ]; do d=$(dirname "$d"); done; '
+                      'df -B1 --output=avail "$d" | tail -n 1')
+        if free is not None and free.strip().isdigit():
+            free = int(free.strip())
+            self.out(f'    room: {need / 1e9:.2f} GB to send ({reused / 1e9:.2f} GB already on the server), '
+                     f'{free / 1e9:.1f} GB free')
+            if free < need * 1.05 + 1e9:
+                raise Failed(f'not enough room in {self.folder}: need {need / 1e9:.2f} GB, have {free / 1e9:.1f} GB')
+
+    def check_server(self, package: bool) -> None:
+        """The site, its venv and setting, and a library folder that is safe to write into."""
+        a, s = self.a, self.s
         home = s.read('printf %s "$HOME"')
         if home is not None:
             if not home.startswith('/'):
@@ -475,9 +513,9 @@ class PublishRelease(Publish):
         py = f'{q(s.path(a.venv))}/bin/python'
         checks = [(f'test -f {q(s.path(a.site))}/manage.py', f'site at {a.site}'),
                   (f'test -x {q(s.path(a.venv))}/bin/python', f'venv at {a.venv}'),
-                  (f'cd {q(s.path(a.site))} && {py} manage.py rarewords_install --help 2>/dev/null | grep -q -- --move',
-                   'the site code can install release folders (pull it first if not)')]
-        if not a.skip_package:
+                  (f'cd {q(s.path(a.site))} && {py} manage.py rarewords_install --help 2>/dev/null | grep -q -- --removals',
+                   'the site code can install release folders, roll back and list removals (pull it first if not)')]
+        if package:
             checks.append((f'test -d {q(s.path(a.clone))}/.git', f'rarewords clone at {a.clone}'))
             checks.append((master_is_mine(a.service),
                            f'{a.service} running as the SSH user (so it can be reloaded without sudo)'))
@@ -495,24 +533,14 @@ class PublishRelease(Publish):
             raise Failed(f'the site reads RAREWORDS_LIBRARY={setting.strip()}, not {s.path(a.library)}; '
                          'pass --library with the same path, or set it in the site\'s .env first')
 
-        self.live = self.live_manifest()
-        live_name = (self.live or {}).get('name')
-        self.out(f'    now: live release {live_name or "none (or a library file)"}')
-        self.already_live = live_name == name
-        if self.already_live:
-            self.out(f'    {name} is already live')
-            return
-        reused = sum(entry['bytes'] for key, entry in files.items() if self.same_as_live(key))
-        need = total - reused
-        # The folder may not exist yet (a first release): ask about the nearest one that does.
-        free = s.read(f'd={q(self.folder)}; while [ ! -d "$d" ]; do d=$(dirname "$d"); done; '
-                      'df -B1 --output=avail "$d" | tail -n 1')
-        if free is not None and free.strip().isdigit():
-            free = int(free.strip())
-            self.out(f'    room: {need / 1e9:.2f} GB to send ({reused / 1e9:.2f} GB already on the server), '
-                     f'{free / 1e9:.1f} GB free')
-            if free < need * 1.05 + 1e9:
-                raise Failed(f'not enough room in {self.folder}: need {need / 1e9:.2f} GB, have {free / 1e9:.1f} GB')
+        # Never write into a folder that is something else: it must be new, empty or marked.
+        d = q(self.folder)
+        marked = s.test(f'test ! -e {d} || test -e {d}/{MARK} || test -z "$(ls -A {d})"')
+        if marked is False:
+            raise Failed(f'{self.folder} has other things in it and is not marked as a rare words library folder '
+                         f'({MARK}). Check --library; if it is the right folder, create the mark there first')
+        if marked:
+            self.out(f'    ok: {self.folder} is new, empty or marked as a library folder')
 
     def live_manifest(self) -> dict | None:
         out = self.s.read(f'f=$(readlink -f {q(self.s.path(self.a.library))}) && test -f "$f/manifest.json"'
@@ -541,6 +569,7 @@ class PublishRelease(Publish):
         if self.live:
             out = s.read(f'readlink -f {q(s.path(self.a.library))}')
             live_dir = out.strip() if out else None
+        s.change(f'mkdir -p {q(self.folder)} && touch {q(self.folder)}/{MARK}', stream=False)
         s.change(f'mkdir -p {q(staging)}', stream=False)
         sent = linked = kept = 0
         for key, entry in sorted(self.manifest['files'].items(), key=lambda item: item[1]['path']):
@@ -594,8 +623,34 @@ class PublishRelease(Publish):
         # Each request goes to whichever worker is free, so a few rounds reach them all.
         for _ in range(3):
             for url in pages:
-                self.s.change(f'curl -sS -o /dev/null -w "%{{http_code}} %{{time_total}}s {url}\\n" {shlex.quote(url)}',
-                              stream=True)
+                # The address goes only into one single-quoted argument; curl prints it back itself.
+                self.s.change("curl -sS -o /dev/null -w '%{http_code} %{time_total}s %{url_effective}\\n' "
+                              + shlex.quote(url), stream=True)
+
+
+class PublishRollback(PublishRelease):
+    """Back to the release that was live before the last switch (rarewords_install --rollback)."""
+
+    def run(self) -> None:
+        steps = [('preflight', lambda: self.check_server(package=False)), ('rollback', self.rollback)]
+        if self.a.warm_url:
+            steps.append(('warm', self.warm))
+        for n, (name, step) in enumerate(steps, 1):
+            self.out(f'\n[{n}/{len(steps)}] {name}')
+            step()
+        self.out('\nDone.' if self.s.mode == 'run' else '\nNothing was changed (%s).' % (
+            'dry run' if self.s.mode == 'dry' else 'check'))
+
+    def rollback(self) -> None:
+        s, a = self.s, self.a
+        before = (self.live_manifest() or {}).get('name')
+        self.out(f'    now: live release {before or "none"}')
+        s.change(f'cd {q(s.path(a.site))} && {q(s.path(a.venv))}/bin/python manage.py rarewords_install --rollback')
+        if s.mode == 'run':
+            after = (self.live_manifest() or {}).get('name')
+            if not after or after == before:
+                raise Failed(f'{a.library} still points at {before}; the rollback did not switch it')
+            self.out(f'    live: release {after}')
 
 
 # --------------------------------------------------------------------- main
@@ -620,10 +675,16 @@ def parse_args(argv=None):
     p.add_argument('--library', default=DEFAULTS['library'], help='RAREWORDS_LIBRARY on the server (absolute)')
     p.add_argument('--staging', default=DEFAULTS['staging'], help='server folder uploads land in')
     p.add_argument('--service', default=DEFAULTS['service'], help='systemd unit to reload (HUP) after a package update')
+    p.add_argument('--rollback', action='store_true',
+                   help='make the release that was live before the last switch live again (no files sent)')
     p.add_argument('--warm-url', help='for a release: the rare words address to request after the install, '
                                       'e.g. https://example.org/rarewords/')
     p.add_argument('-v', '--verbose', action='store_true', help='also print read-only server commands')
     a = p.parse_args(argv)
+    if a.rollback:
+        if a.commit or a.sha256 or a.skip_library or (a.file is not None and a.file != Path(DEFAULTS['file'])):
+            p.error('--rollback takes no file, --commit, --sha256 or --skip-library: it only switches back')
+        a.skip_package = True
     if a.skip_package and a.skip_library:
         p.error('--skip-package and --skip-library leave nothing to do')
     if not a.skip_package:
@@ -638,16 +699,21 @@ def parse_args(argv=None):
             p.error('--sha256 must be 64 hex characters')
     if not a.library.startswith('/'):
         p.error('--library must be an absolute path')
+    if posixpath.normpath(a.library) != a.library or '/../' in a.library + '/':
+        p.error('--library must be a plain absolute path (no "..", "." or doubled or trailing slashes)')
+    if posixpath.dirname(a.library) == '/':
+        p.error('--library must be inside a folder of its own (e.g. /home/melon/rarewords-library/current), not at /')
     if not SERVICE.match(a.service):
         p.error('--service is not a unit name')
     a.file = a.file.expanduser().resolve()
-    a.release = a.file.is_dir()
+    a.release = a.file.is_dir() and not a.rollback
     if a.release and a.sha256:
         p.error('--sha256 is for a single file; a release folder carries a sha256 for each file')
     if a.release and a.skip_library:
         p.error('--skip-library with a release folder leaves nothing to do; leave out the folder')
-    if a.warm_url and not re.match(r'^https?://[^\s\'"]+$', a.warm_url):
-        p.error('--warm-url must be an http(s) address')
+    if a.warm_url and (not WARM_URL.fullmatch(a.warm_url) or '/../' in a.warm_url + '/'):
+        p.error('--warm-url must be a plain http(s) address: host, optional port and path, '
+                'with letters, digits and . _ ~ - / only')
     return a
 
 
@@ -662,7 +728,8 @@ def main(argv=None, execute=subprocess.run, out=print) -> int:
             raise Failed('ssh is not on PATH')
         server = Server(dest, ssh_opts, scp_opts, mode=mode, verbose=a.verbose, out=out,
                         ssh=ssh, scp=scp, execute=execute)
-        (PublishRelease if a.release else Publish)(server, a, out=out).run()
+        tool = PublishRollback if a.rollback else PublishRelease if a.release else Publish
+        tool(server, a, out=out).run()
     except Failed as error:
         out(f'\nFAILED: {error}\nStopped here; fix it and re-run (finished steps are skipped).')
         return 1
