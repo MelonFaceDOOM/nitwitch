@@ -640,6 +640,24 @@ class LaterBooksTests(TestCase):
         page = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year'})
         self.assertContains(page, '<link rel="canonical" href="http://testserver/rarewords/word/gossamer/">')
 
+    def test_undated_books_with_text(self):
+        # Translations whose English text has no date are left undated (year and year_from None).
+        keats = library.find_book('poems-keats')[0]
+        self.assertEqual((keats['kind'], keats['year'], keats['approximate'], keats['when']), ('text', None, False, ''))
+        for url, params in [(reverse('wordbrowser:book', args=['poems-keats']), {}),
+                            (reverse('wordbrowser:word', args=['gossamer']), {}),
+                            (reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year'}),
+                            (reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year', 'kind': 'text'}),
+                            (reverse('wordbrowser:books'), {'sort': 'year'}),
+                            (reverse('wordbrowser:books'), {'written': '1800'}),
+                            (reverse('wordbrowser:index'), {})]:
+            with self.subTest(url=url, params=params):
+                self.assertEqual(self.client.get(url, params).status_code, 200)
+        rows = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'sort': 'year'}).context['books']['rows']
+        self.assertIn('poems-keats', [row['key'] for row in rows])
+        rare = self.client.get(reverse('wordbrowser:word', args=['gossamer'])).context['word']['rare']
+        self.assertEqual(rare['years'], '1820–1955')  # undated books are left out of the span
+
     def test_written_before_1500(self):
         self.assertEqual(browse._century_list({'first_year': -416, 'last_year': 1955})[:2], [1499, 1500])
         self.assertEqual(browse._century_list({'first_year': 1820, 'last_year': 1955}), [1800, 1900])
