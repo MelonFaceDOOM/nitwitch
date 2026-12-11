@@ -243,6 +243,10 @@ def book_record(book: dict, counts: dict | None = None) -> dict:
         'rights': rights_line(book),
         'htid': book.get('htid'),
     }
+    stats = book.get('stats') or {}
+    # Which paid checks the book has had: a meaning for each word, every use, old meanings.
+    record['checked'] = {'definitions': bool(stats.get('definitions')), 'every': stats.get('uses_per_word') == 'all',
+                         'old': bool(stats.get('old_meanings'))}
     record['when'] = (('c. ' if record['approximate'] else '') + year_text(record['year'])) if record['year'] else ''
     if record['kind'] == 'counts' and record['htid']:
         record['hathi'] = {'view': hathi_view(book), **hathi_urls(record['htid'])}

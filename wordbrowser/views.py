@@ -175,10 +175,13 @@ def book(request, key):
          'disabled': not found['counts'].get(name, 0)}
         for name in (('words',) if found['kind'] == 'counts' else SHOWN_LISTS)  # counts: no phrases or old meanings
     ]
+    unchecked = [t for t in tabs if t['name'] == 'senses' and not found['checked']['old']]
+    for tab in unchecked:  # not "0": nobody has looked yet
+        tab.update(count='not checked yet', disabled=True)
     config = {
         'book': found['key'],
         'version': ver,
-        'lists': {t['name']: {'count': found['counts'].get(t['name'], 0), 'label': t['label'],
+        'lists': {t['name']: {'count': t['count'] if t in unchecked else found['counts'].get(t['name'], 0), 'label': t['label'],
                               'shown': {str(c): shown(t['name'], c) for c in library.CUTOFFS}} for t in tabs},
         'scored': list(library.SCORED),
         'cutoff': library.DEFAULT_CUTOFF,

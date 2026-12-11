@@ -43,7 +43,8 @@ def _word(lemma, places, known=0.4, gloss='a gloss', definition=None, **extra):
 
 
 def _result(**lists):
-    return {'stats': {'tokens': 1000, 'chars': 5000}, 'names': {}, **lists}
+    # A book with old meanings listed was checked for them (as every such book in the library is).
+    return {'stats': {'tokens': 1000, 'chars': 5000, 'old_meanings': 'senses' in lists}, 'names': {}, **lists}
 
 
 MOBY = [
@@ -566,6 +567,17 @@ class LaterBooksTests(TestCase):
         self.assertNotContains(response, 'id="meanings"')
         self.assertContains(response, 'Books known only by word counts are not drawn as dots')
 
+    def test_old_meanings_tab_says_when_not_checked(self):
+        checked = self.client.get(reverse('wordbrowser:book', args=[self.shelley]))
+        tab = next(t for t in checked.context['tabs'] if t['name'] == 'senses')
+        self.assertNotEqual(tab['count'], 'not checked yet')
+        keats = library.find_book('poems-keats')[0]
+        self.assertFalse(keats['checked']['old'])
+        unchecked = self.client.get(reverse('wordbrowser:book', args=['poems-keats']))
+        tab = next(t for t in unchecked.context['tabs'] if t['name'] == 'senses')
+        self.assertEqual((tab['count'], tab['disabled']), ('not checked yet', True))
+        self.assertEqual(unchecked.context['config']['lists']['senses']['count'], 'not checked yet')
+
     def test_record_definition_on_the_book_page(self):
         url = reverse('wordbrowser:api_list', args=[self.shelley, 'words'])
         entry = json.loads(self.client.get(url).content)['entries'][0]
@@ -590,7 +602,7 @@ class LaterBooksTests(TestCase):
         self.assertEqual(volunteers['works'], '3')
         self.assertEqual([item['cell']['n'] for item in volunteers['cells']], [3, 1, 0, 1])
         self.assertEqual(volunteers['cells'][3]['check'], 'Old meanings checked')
-        self.assertEqual(progress['left'], {'defined': '3', 'every': '4', 'old': '3'})
+        self.assertEqual(progress['left'], {'defined': '3', 'every': '4', 'old': '2'})  # Moby Dick has old meanings
         self.assertContains(response, 'How far the books are checked')
         self.assertContains(response, '1 of them the meaning the word has in most books')
         self.assertNotContains(response, 'Gutenberg')

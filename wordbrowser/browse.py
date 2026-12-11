@@ -315,7 +315,8 @@ def _progress(ver: str) -> dict:
         rows.append(_progress_row(label, note, works, done))
     left = {key: checkable - n for key, n in total.items()}
     pipeline = []
-    for source, row in sorted((found.get('pipeline') or {}).items(), key=lambda item: -item[1].get('found', 0)):
+    for source, row in sorted((found.get('pipeline') or {}).items(),
+                              key=lambda item: (list(SOURCES).index(item[0]) if item[0] in SOURCES else len(SOURCES), item[0])):
         label = SOURCES.get(source, (source.replace('-', ' ').title(), ''))[0]
         pipeline.append({'label': label, **{key: f"{row.get(key, 0):,}" for key in ('found', 'in_library', 'held', 'to_look_at')},
                          'any_held': bool(row.get('held')), 'any_left': bool(row.get('to_look_at'))})
