@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from . import browse, library, wordpage
+from . import browse, explore, library, wordpage
 
 HAVE_RAREWORDS = importlib.util.find_spec('rarewords') is not None
 
@@ -375,6 +375,18 @@ class BrowserTests(TestCase):
             finally:
                 library.clear_caches()
 
+    def test_chart_breaks_bars_that_would_flatten_the_rest(self):
+        def span(year, per_million, books):
+            return {'from': year, 'to': year + 24, 'per_million': per_million, 'books': 1, 'library_books': books}
+        later = [span(1850, 2.1, 7058), span(1875, 1.4, 11786)]
+        chart = wordpage._chart([], [span(1375, 903.9, 9), *later], 'rare', 'use', True)
+        self.assertEqual([s['broken'] for s in chart['spans']], [True, False, False])
+        self.assertEqual(chart['broken'], '904')
+        self.assertGreater(float(chart['spans'][1]['h']), 25)
+        # Early books only a little above the rest are drawn to scale.
+        chart = wordpage._chart([], [span(1375, 5.0, 9), *later], 'rare', 'use', True)
+        self.assertEqual(([s['broken'] for s in chart['spans']], chart['broken']), ([False] * 3, ''))
+
     def test_chart_without_dots(self):
         with mock.patch.object(wordpage, 'DOTS_MAX', 0):
             library.clear_caches()
@@ -567,6 +579,28 @@ class LaterBooksTests(TestCase):
         counted = self.client.get(reverse('wordbrowser:word', args=['gossamer']), {'kind': 'counts'})
         self.assertEqual(counted.context['books']['total'], 1)
 
+    def test_word_whose_scans_are_left_out(self):
+        """As the release makes it for "morrow": no scans in any figure, and spans with no books with text at all."""
+        from rarewords.reader import Reader
+        real = Reader.page
+
+        def page(store, lemma, *args, **kwargs):
+            found = real(store, lemma, *args, **kwargs)
+            spans = [{**t, 'library_books': 0, 'library_words': 0, 'books': 0, 'uses': 0, 'per_million': 0.0}
+                     if t['from'] >= 1900 else t for t in found['timeline']]
+            return {**found, 'timeline': spans, 'scans_left_out': {'share_counts': 0.907, 'share_text': 0.356, 'from': 1850, 'to': 1924}}
+
+        library.clear_caches()
+        self.addCleanup(library.clear_caches)
+        url = reverse('wordbrowser:word', args=['gossamer'])
+        self.assertNotContains(self.client.get(url), 'Only books with text are counted')
+        library.clear_caches()
+        with mock.patch.object(Reader, 'page', page):
+            response = self.client.get(url)
+        self.assertContains(response, 'it is in 91% of the scanned books of 1850 to 1924, and listed in 36% of those with text')
+        self.assertContains(response, 'fewer than 5 books with text in the library')
+        self.assertEqual(response.context['book_kinds'], [])
+
     def test_word_only_scans_use(self):
         response = self.client.get(reverse('wordbrowser:word', args=['someplace']))
         self.assertEqual(response.status_code, 200)
@@ -599,8 +633,13 @@ class LaterBooksTests(TestCase):
         with_text = self.client.get(reverse('wordbrowser:books'), {'kind': 'text'}).context['found']
         self.assertNotIn(self.scan, [row['key'] for row in with_text['rows']])
 
-    def test_progress_panel(self):
-        response = self.client.get(reverse('wordbrowser:index'))
+    def test_progress_page(self):
+        home = self.client.get(reverse('wordbrowser:index'))  # only a line about it, with a link
+        self.assertContains(home, '1 of the 4 books with text have a meaning for each rare word so far.')
+        self.assertContains(home, reverse('wordbrowser:progress'))
+        self.assertNotContains(home, 'rw-progress-table')
+        self.assertTrue(reverse('wordbrowser:progress').startswith('/rarewords/about/'))  # a book is called "progress"
+        response = self.client.get(reverse('wordbrowser:progress'))
         progress = response.context['progress']
         rows = {row['label']: row for row in progress['rows']}
         self.assertEqual(list(rows)[-1], 'HathiTrust scans')  # scans after the books with text
@@ -614,6 +653,75 @@ class LaterBooksTests(TestCase):
         self.assertContains(response, 'How far the books are checked')
         self.assertContains(response, '1 of them the meaning the word has in most books')
         self.assertNotContains(response, 'Gutenberg')
+
+    GROUPS = {
+        'periods': [
+            {'label': '1700s', 'from': 1700, 'to': 1799, 'kind': 'text', 'works': 1233,
+             'words': [{'lemma': 'provender', 'gloss': 'dry food', 'share': 0.42, 'elsewhere': 0.051}]},
+            {'label': '1800–1849', 'from': 1800, 'to': 1849, 'kind': 'counts', 'works': 4097,
+             'words': [{'lemma': 'gossamer', 'gloss': 'a fine film', 'share': 0.4, 'elsewhere': 0.0004}]}],
+        'changed': {'old': [1800, 1899], 'recent': [1975, 2024], 'works_old': 19076, 'works_recent': 37691,
+                    'spans': [1800, 1975], 'new': [],
+                    'lost': [{'lemma': 'gossamer', 'gloss': 'a fine film', 'old': 0.448, 'recent': 0.027, 'shares': [0.5, 0.0]}]}}
+
+    def test_words_in_groups(self):
+        from rarewords.reader import Reader
+        keys = {name: reverse(f'wordbrowser:{name}') for name in ('periods', 'lost', 'new', 'classics', 'authors')}
+        slug = 'shelley_poems'
+        with mock.patch.object(explore, 'CLASSICS', ((slug, 'Poems of Shelley'),)), \
+                mock.patch.object(explore, 'AUTHORS', ('Percy Shelley', 'Nobody')), \
+                mock.patch.object(Reader, 'explore', lambda store: self.GROUPS, create=True), \
+                mock.patch.object(Reader, 'book_marks', lambda store, s: [{'lemma': 'gossamer', 'count': 3, 'works': 9}] if s == slug else [], create=True), \
+                mock.patch.object(Reader, 'author_marks', lambda store, a: {'author': a, 'works': 6, 'words': [{'lemma': 'provender', 'works': 4}]}
+                                  if a == 'Percy Shelley' else None, create=True):
+            library.clear_caches()
+            self.addCleanup(library.clear_caches)
+            home = self.client.get(reverse('wordbrowser:index'))
+            for text in ('Words of their time', 'Gone out of use', '45% &rarr; 2.7%', 'Name the book', 'Poems of Shelley'):
+                self.assertContains(home, text)
+            self.assertNotContains(home, 'Come into use')  # none in this release
+            periods = self.client.get(keys['periods'])
+            self.assertEqual(periods.context['shown']['key'], '1800')  # the first one counted from novels
+            self.assertContains(periods, 'in 40% of these novels &middot; &lt;0.1% of the others')
+            self.assertContains(self.client.get(reverse('wordbrowser:period', args=['1700'])), 'books of every kind')
+            self.assertEqual(self.client.get(reverse('wordbrowser:period', args=['1650'])).status_code, 404)
+            self.assertContains(self.client.get(keys['lost']), '19,076 scanned novels')
+            self.assertEqual(self.client.get(keys['new']).status_code, 404)
+            self.assertContains(self.client.get(keys['classics']), 'gossamer')
+            self.assertEqual([row['author'] for row in self.client.get(keys['authors']).context['rows']], ['Percy Shelley'])
+            key = library.find_book(slug)[0]['key']
+            self.assertContains(self.client.get(reverse('wordbrowser:book', args=[key])), 'Words that mark this book')
+            self.assertNotContains(self.client.get(reverse('wordbrowser:book', args=[self.scan])), 'Words that mark this book')
+            sitemap = self.client.get(reverse('wordbrowser:sitemap', args=['books', 1]))
+            self.assertContains(sitemap, keys['lost'])
+            self.assertNotContains(sitemap, keys['new'])
+
+    def test_release_without_groups(self):
+        from rarewords.reader import Reader
+        with mock.patch.object(Reader, 'explore', lambda store: None, create=True), \
+                mock.patch.object(Reader, 'book_marks', lambda store, s: [], create=True), \
+                mock.patch.object(Reader, 'author_marks', lambda store, a: None, create=True):
+            library.clear_caches()
+            self.addCleanup(library.clear_caches)
+            home = self.client.get(reverse('wordbrowser:index'))
+            self.assertEqual(home.status_code, 200)
+            self.assertNotContains(home, 'Words of their time')
+            for name in ('periods', 'lost', 'new', 'classics', 'authors'):
+                self.assertEqual(self.client.get(reverse(f'wordbrowser:{name}')).status_code, 404)
+
+    def test_progress_says_why_books_are_not_in(self):
+        row = {'found': 9235, 'in_library': 6619, 'held': 1300, 'to_look_at': 1316,
+               'held_for': {'another_copy': 1253, 'too_short': 47, 'periodical': 0}, 'waiting': {'fails_rule': 16, 'new_kind': 1300}}
+        found = {**library.progress(), 'pipeline': {'fadedpage': row}}
+        with mock.patch.object(library, 'progress', return_value=found):
+            faded = browse._progress.__wrapped__('x')['pipeline'][0]
+        self.assertEqual(faded['held_for'], ['1,253 copies of a book already in', '47 too short'])
+        self.assertEqual(faded['waiting'], ['1,300 new kind', '16 not free in Canada yet'])  # an unknown reason still shows
+
+    def test_faded_page_rights(self):
+        line = library.rights_line({'source': 'fadedpage', 'kind': 'text', 'rights': ''})
+        self.assertIn('public domain in Canada', line)
+        self.assertContains(self.client.get(reverse('wordbrowser:credits')), 'https://www.fadedpage.com/')
 
     def test_crawlers(self):
         robots = self.client.get('/robots.txt')

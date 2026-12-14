@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import shlex
 import re
 import subprocess
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish_rarewords as pr  # noqa: E402
@@ -117,6 +119,11 @@ class PublishTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # Run by manage.py, the settings have put the real .env's server in the environment, which wins over --env-file.
+        outside = {k: v for k, v in os.environ.items() if not k.startswith('SSH_')}
+        patch = mock.patch.dict(os.environ, outside, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.dir = Path(tmp.name)
         self.lib = self.dir / 'library.sqlite'
         self.lib.write_bytes(b'a library')

@@ -1,0 +1,11 @@
+{% comment %}Rows of words with the share of novels using each, then and now. The chart is an extra: the figures say the same.{% endcomment %}
+<ul class="rw-changed-rows">
+  {% for w in rows %}
+  <li>
+    <a href="{% url 'wordbrowser:word' w.lemma %}" title="{{ w.gloss }}">{{ w.lemma }}</a>
+    <svg class="rw-spark" viewBox="0 0 90 20" preserveAspectRatio="none" width="90" height="20" aria-hidden="true">{% for c in w.spark %}<rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}"/>{% endfor %}</svg>
+    <span class="rw-changed-n">{{ w.then }} &rarr; {{ w.now }}</span>
+    {% if glosses %}<span class="rw-changed-gloss">{{ w.gloss }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>

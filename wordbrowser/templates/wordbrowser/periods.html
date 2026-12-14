@@ -1,0 +1,30 @@
+{% extends "wordbrowser/base_rw.html" %}
+
+{% block title %}Words of {{ shown.label }} — Rare words — Nitwitch{% endblock %}
+
+{% block rw_body %}
+<section class="mn-panel">
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">&lsaquo; Rare words</a></p>
+  <header class="mn-header">
+    <h1>Words of their time</h1>
+    <p class="mn-subhead">The rare words that mark out each period’s books.</p>
+  </header>
+  <p class="rw-period-nav"><span class="rw-seg">{% for p in periods %}<a class="rw-seg-item{% if p.key == shown.key %} is-active{% endif %}" href="{% url 'wordbrowser:period' p.key %}"{% if p.key == shown.key %} aria-current="page"{% endif %}>{{ p.label }}</a>{% endfor %}</span></p>
+</section>
+
+<section class="mn-panel">
+  <h2 class="rw-h2">{{ shown.label }}</h2>
+  <p class="rw-group-about">{% if shown.novels %}From the word counts of {{ shown.works }} scanned novels of these years, against the novels of every other period since 1800.{% else %}From the {{ shown.works }} books of these years whose text is in the library, against its books of all other years. These are books of every kind, not only novels.{% endif %}</p>
+  <div class="rw-rows">
+    {% for w in shown.words %}
+    <article class="rw-row">
+      <p class="rw-row-head">
+        <a class="rw-word" href="{% url 'wordbrowser:word' w.lemma %}">{{ w.lemma }}</a>
+        <span class="rw-row-n">in {{ w.here }} of these {{ shown.what }} &middot; {{ w.others }} of the others</span>
+      </p>
+      <p class="rw-row-gloss">{{ w.gloss }}</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

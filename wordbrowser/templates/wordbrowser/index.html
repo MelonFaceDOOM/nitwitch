@@ -55,6 +55,59 @@
 </section>
 {% endif %}
 
+{% if groups.periods %}
+<section class="mn-panel">
+  <h2 class="rw-h2">Words of their time</h2>
+  <p class="rw-group-about">The rare words that mark out each period’s books.</p>
+  <div class="rw-periods">
+    {% for period in groups.periods %}
+    <div>
+      <h3 class="rw-h3"><a href="{% url 'wordbrowser:period' period.key %}">{{ period.label }}</a></h3>
+      <ul class="rw-links">{% for w in period.words %}<li><a href="{% url 'wordbrowser:word' w.lemma %}" title="{{ w.gloss }}">{{ w.lemma }}</a></li>{% endfor %}</ul>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="rw-group-more"><a href="{% url 'wordbrowser:periods' %}">More words of each period &rarr;</a></p>
+</section>
+{% endif %}
+
+{% if groups.lost or groups.new %}
+<section class="mn-panel">
+  <h2 class="rw-h2">Lost and new</h2>
+  <p class="rw-group-about">The share of novels that use a word, in the 1800s and since {{ groups.since }}.</p>
+  <div class="rw-changed">
+    {% if groups.lost %}<div>
+      <h3 class="rw-h3">Gone out of use</h3>
+      {% include "wordbrowser/_changed.html" with rows=groups.lost %}
+      <p class="rw-group-more"><a href="{% url 'wordbrowser:lost' %}">More lost words &rarr;</a></p>
+    </div>{% endif %}
+    {% if groups.new %}<div>
+      <h3 class="rw-h3">Come into use</h3>
+      {% include "wordbrowser/_changed.html" with rows=groups.new %}
+      <p class="rw-group-more"><a href="{% url 'wordbrowser:new' %}">More new words &rarr;</a></p>
+    </div>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if groups.classics %}
+<section class="mn-panel">
+  <h2 class="rw-h2">Name the book</h2>
+  <p class="rw-group-about">Rare words that mark out a classic: used often in it, and seldom elsewhere. Four new books each day.</p>
+  <div class="rw-marks-grid">
+    {% for b in groups.classics %}
+    <div>
+      <p class="rw-marks">{% for w in b.words %}<a href="{% url 'wordbrowser:word' w %}">{{ w }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+      <details class="rw-reveal"><summary>Which book?</summary>
+        <p><a href="{% url 'wordbrowser:book' b.key %}"><i>{{ b.title }}</i></a> &middot; {{ b.author }}</p></details>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="rw-group-more"><a href="{% url 'wordbrowser:classics' %}">More classics &rarr;</a>
+    <a href="{% url 'wordbrowser:authors' %}">Authors’ favourite words &rarr;</a></p>
+</section>
+{% endif %}
+
 <section class="mn-panel">
   <h2 class="rw-h2">Explore</h2>
   <div class="rw-explore">
@@ -76,60 +129,9 @@
   </div>
 </section>
 
-{% if progress.rows %}
-<section class="mn-panel rw-progress" id="progress">
-  <h2 class="rw-h2">How far the books are checked{% if progress.as_of %} <span class="rw-day-date">as of {{ progress.as_of }}</span>{% endif %}</h2>
-  <p class="rw-progress-intro">Every book is read for its rare words as it comes in. The checks after that use a language model,
-    so they are done a batch at a time, the most-read books first.</p>
-  <div class="rw-progress-scroll">
-    <table class="rw-progress-table">
-      <thead>
-        <tr><th scope="col">Source</th>{% for check in progress.checks %}<th scope="col" title="{{ check.about }}">{{ check.label }}</th>{% endfor %}</tr>
-      </thead>
-      <tbody>
-        {% for row in progress.rows %}
-        <tr>
-          <th scope="row">{{ row.label }}{% if row.note %}<span class="rw-progress-note">{{ row.note }}</span>{% endif %}</th>
-          {% for item in row.cells %}{% with cell=item.cell %}
-          <td data-check="{{ item.check }}"><span class="rw-progress-v">{% if cell %}<span class="rw-progress-n">{{ cell.fmt }}</span>{% if not forloop.first %} <span class="rw-progress-pct">{{ cell.pct }}%</span>{% endif %}
-            <span class="rw-progress-bar" aria-hidden="true"><span style="width: {{ cell.width }}"></span></span>
-            {% else %}<span class="rw-progress-none" title="Not possible without the text">—</span>{% endif %}</span></td>
-          {% endwith %}{% endfor %}
-        </tr>
-        {% endfor %}
-      </tbody>
-      {% if progress.total %}
-      <tfoot>
-        <tr>
-          <th scope="row">{{ progress.total.label }}</th>
-          {% for item in progress.total.cells %}<td data-check="{{ item.check }}"><span class="rw-progress-v"><span class="rw-progress-n">{{ item.cell.fmt }}</span>{% if not forloop.first %} <span class="rw-progress-pct">{{ item.cell.pct }}%</span>{% endif %}</span></td>{% endfor %}
-        </tr>
-      </tfoot>
-      {% endif %}
-    </table>
-  </div>
-  {% if progress.anything_left %}
-  <p class="rw-progress-left">Still to do, of the books with text: a meaning for each word in {{ progress.left.defined }} books,
-    every use in {{ progress.left.every }}, and old meanings in {{ progress.left.old }}.</p>
-  {% endif %}
-  {% if progress.has_entries %}
-  <p class="rw-progress-left">So far {{ progress.entries.defined }} listed words have been given the meaning that fits{% if progress.entries.from_record != '0' %} ({{ progress.entries.from_record }} of them the meaning the word has in most books, without asking again){% endif %},
-    {{ progress.entries.uses_judged }} further uses matched, and {{ progress.entries.old_judged }} sentences checked for old meanings.</p>
-  {% endif %}
-  {% if progress.pipeline %}
-  <h3 class="rw-h3">Still to come</h3>
-  <ul class="rw-progress-pipeline">
-    {% for row in progress.pipeline %}<li><b>{{ row.label }}</b>: {{ row.found }} found, {{ row.in_library }} in the library{% if row.any_held %}, {{ row.held }} held back{% endif %}{% if row.any_left %}, {{ row.to_look_at }} still to look at{% endif %}.</li>{% endfor %}
-  </ul>
-  {% endif %}
-  <dl class="rw-progress-key">
-    {% for check in progress.checks %}<div><dt>{{ check.label }}</dt><dd>{{ check.about }}</dd></div>{% endfor %}
-  </dl>
-  {% if progress.some or progress.first_confirmed %}
-  <p class="rw-meta">{% if progress.some %}In {{ progress.some }} book{{ progress.some|pluralize }} a sample of each word’s uses was matched, not every one. {% endif %}{% if progress.first_confirmed %}In {{ progress.first_confirmed }} book{{ progress.first_confirmed|pluralize }} a word’s checking for old meanings stopped at its first use confirmed in one.{% endif %}</p>
-  {% endif %}
-  <p class="rw-meta">Books known only by their scans’ word counts have no sentences, so they get no checks beyond their rare words.</p>
-</section>
+{% if progress.total %}
+<p class="rw-progress-teaser">{{ progress.defined.fmt }} of the {{ progress.checkable }} books with text have a meaning for each rare word so far.
+  <a href="{% url 'wordbrowser:progress' %}">How far the books are checked &rarr;</a></p>
 {% endif %}
 
 {{ config|json_script:"rw-config" }}

@@ -124,8 +124,8 @@ def open_store():
 
 def clear_caches() -> None:
     """Forget everything read from the library, in this process."""
-    from . import browse, wordpage
-    for module in (__import__(__name__, fromlist=['x']), browse, wordpage):
+    from . import browse, explore, wordpage
+    for module in (__import__(__name__, fromlist=['x']), browse, explore, wordpage):
         for value in vars(module).values():
             if callable(getattr(value, 'cache_clear', None)):
                 value.cache_clear()
@@ -175,6 +175,14 @@ def split_title(title: str) -> tuple[str, str]:
     return title, ''
 
 
+def percent(share: float) -> str:
+    """A share for reading: "45%", "2.7%", "<0.1%"."""
+    value = share * 100
+    if 0 < value < 0.1:
+        return '<0.1%'
+    return f'{value:.0f}%' if value >= 9.95 or value == 0 else f'{value:.1f}%'
+
+
 def rights_line(book: dict) -> str:
     # Never name Project Gutenberg next to its texts (trademark); the stored
     # rights line of those books says only where they are public domain.
@@ -182,6 +190,8 @@ def rights_line(book: dict) -> str:
         return 'Text: public domain in the USA. Standard Ebooks edition, released under CC0.'
     if book['source'] == 'gutenberg':
         return 'Text: public domain in the USA.'
+    if book['source'] == 'fadedpage':  # its books are chosen by Canadian law; some are still in copyright in the USA
+        return 'Text: public domain in Canada. It may still be in copyright in other countries.'
     if book.get('kind') == 'counts':
         return 'Word counts: HathiTrust Research Center Extracted Features, CC BY 4.0. ' + HATHI_VIEW[hathi_view(book)][1]
     return book['rights'] or ''

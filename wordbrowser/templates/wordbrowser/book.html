@@ -21,6 +21,10 @@
   word shows the scan pages it is on.
   <a href="{{ book.hathi.volume }}">The book at HathiTrust</a>.</p>
   {% endif %}
+  {% if marks %}
+  <p class="rw-book-marks"><b>Words that mark this book:</b>
+    {% for w in marks %}<a href="{% url 'wordbrowser:word' w %}">{{ w }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
   <p class="rw-meta">{{ book.rights }}</p>
 </section>
 

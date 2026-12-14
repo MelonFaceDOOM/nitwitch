@@ -284,7 +284,8 @@ CHECKS = (
 
 
 def _cell(n: int, of: int) -> dict:
-    return {'n': n, 'fmt': f'{n:,}', 'pct': round(100 * n / of) if of else 0, 'width': f'{100 * n / of:.1f}%' if of else '0%'}
+    share = 100 * n / of if of else 0
+    return {'n': n, 'fmt': f'{n:,}', 'pct': f'{share:.1f}' if 0 < share < 1 else f'{share:.0f}', 'width': f'{100 * n / of:.1f}%' if of else '0%'}
 
 
 def _progress_row(label: str, note: str, works: int, done: dict | None) -> dict:
@@ -297,6 +298,20 @@ def _progress_row(label: str, note: str, works: int, done: dict | None) -> dict:
 def _labelled(cells: list) -> list[dict]:
     """Each cell with its check's name, for the narrow layout where a row becomes a block."""
     return [{'check': heading, 'cell': cell} for (_, heading, _), cell in zip(CHECKS, cells)]
+
+
+# Why a source's other books are not in the library (releases from 2026-12-11 on say).
+HELD_FOR = {'another_copy': 'copies of a book already in', 'has_text': 'already in with their text',
+            'too_short': 'too short', 'not_english': 'not in English', 'reference': 'reference books',
+            'periodical': 'periodicals', 'other': 'for other reasons'}
+WAITING = {'fails_rule': 'not free in Canada yet', 'dates_unknown': 'whose author’s dates are unknown',
+           'no_named_writer': 'with no named writer', 'to_fetch': 'to fetch', 'no_file': 'with no usable file',
+           'to_bring_in': 'ready to bring in'}
+
+
+def _reasons(counts: dict | None, labels: dict) -> list[str]:
+    found = sorted((counts or {}).items(), key=lambda item: -item[1])
+    return [f"{n:,} {labels.get(key, key.replace('_', ' '))}" for key, n in found if n]
 
 
 @functools.lru_cache(maxsize=4)
@@ -329,7 +344,8 @@ def _progress(ver: str) -> dict:
                               key=lambda item: (list(SOURCES).index(item[0]) if item[0] in SOURCES else len(SOURCES), item[0])):
         label = SOURCES.get(source, (source.replace('-', ' ').title(), ''))[0]
         pipeline.append({'label': label, **{key: f"{row.get(key, 0):,}" for key in ('found', 'in_library', 'held', 'to_look_at')},
-                         'any_held': bool(row.get('held')), 'any_left': bool(row.get('to_look_at'))})
+                         'any_held': bool(row.get('held')), 'any_left': bool(row.get('to_look_at')),
+                         'held_for': _reasons(row.get('held_for'), HELD_FOR), 'waiting': _reasons(row.get('waiting'), WAITING)})
     return {
         'as_of': found.get('as_of'),
         'checks': [{'key': key, 'label': label, 'about': about} for key, label, about in CHECKS],
@@ -337,6 +353,8 @@ def _progress(ver: str) -> dict:
         'total': _progress_row('All books', '', works_all, None) | {
             'cells': _labelled([_cell(works_all, works_all)] + [_cell(total[key], checkable) for key, _, _ in CHECKS[1:]]),
         } if len(rows) > 1 else None,
+        'checkable': f'{checkable:,}',
+        'defined': _cell(total['defined'], checkable),
         'left': {key: f'{n:,}' for key, n in left.items()},
         'anything_left': any(left.values()),
         'some': some,
@@ -348,7 +366,7 @@ def _progress(ver: str) -> dict:
 
 
 def progress() -> dict:
-    """The landing page's account of how far the books have been checked."""
+    """How far the books have been checked, for the progress page and the landing page's line about it."""
     return _progress(library.version())
 
 

@@ -17,6 +17,7 @@
     {% if word.everyday %}<span class="rw-tag">everyday word</span>{% endif %}
   </header>
   <p class="wp-summary">{{ word.summary }}</p>
+  {% with left=word.rare.left_out %}{% if left %}<p class="rw-meta wp-left-out">Only books with text are counted for this word, not scanned ones. A scan’s word counts take phrases and hyphenated words apart (“to-morrow” into “to” and “morrow”), so they make it look far more common: it is in {{ left.scans }} of the scanned books of {{ left.from }} to {{ left.to }}, and listed in {{ left.text }} of those with text.</p>{% endif %}{% endwith %}
 </section>
 
 {% if word.rare %}
@@ -47,8 +48,8 @@
   <h2 class="wp-h2">Books</h2>
   <div class="mn-toolbar-row"><span class="mn-filter-label">Sort</span>
     <span class="rw-seg">{% for s in book_sorts %}<a class="rw-seg-item{% if s.active %} is-active{% endif %}" href="{{ s.url }}">{{ s.label }}</a>{% endfor %}</span>
-    <span class="mn-filter-label">Show</span>
-    <span class="rw-seg">{% for k in book_kinds %}<a class="rw-seg-item{% if k.active %} is-active{% endif %}" href="{{ k.url }}">{{ k.label }}</a>{% endfor %}</span></div>
+    {% if book_kinds %}<span class="mn-filter-label">Show</span>
+    <span class="rw-seg">{% for k in book_kinds %}<a class="rw-seg-item{% if k.active %} is-active{% endif %}" href="{{ k.url }}">{{ k.label }}</a>{% endfor %}</span>{% endif %}</div>
   <p class="rw-listhead"><span>{% if books.pages > 1 %}{{ books.first }}–{{ books.last }} of {% endif %}{{ books.total_fmt }} book{{ books.total|pluralize }}{% if books.kind == 'text' %} with text{% elif books.kind == 'counts' %} known by word counts{% endif %}</span></p>
   <div class="rw-rows">
     {% for row in books.rows %}

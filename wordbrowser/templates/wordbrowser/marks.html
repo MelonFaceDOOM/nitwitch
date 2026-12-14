@@ -1,0 +1,23 @@
+{% extends "wordbrowser/base_rw.html" %}
+
+{% block title %}{% if which == 'classics' %}Words that mark a classic{% else %}Authors’ favourite words{% endif %} — Rare words — Nitwitch{% endblock %}
+
+{% block rw_body %}
+<section class="mn-panel">
+  <p class="mn-crumb"><a href="{% url 'wordbrowser:index' %}">&lsaquo; Rare words</a></p>
+  <header class="mn-header">
+    <h1>{% if which == 'classics' %}Words that mark a classic{% else %}Authors’ favourite words{% endif %}</h1>
+    <p class="mn-subhead">{% if which == 'classics' %}Rare words used often in the book and seldom elsewhere.{% else %}Rare words found in many of a writer’s books and few of other people’s.{% endif %}</p>
+  </header>
+  <p class="rw-period-nav"><span class="rw-seg"><a class="rw-seg-item{% if which == 'classics' %} is-active{% endif %}" href="{% url 'wordbrowser:classics' %}"{% if which == 'classics' %} aria-current="page"{% endif %}>Classics</a><a class="rw-seg-item{% if which == 'authors' %} is-active{% endif %}" href="{% url 'wordbrowser:authors' %}"{% if which == 'authors' %} aria-current="page"{% endif %}>Authors</a></span></p>
+</section>
+
+<section class="mn-panel">
+  {% for row in rows %}
+  <article class="rw-marks-row">
+    <h2 class="rw-h3">{% if row.title %}<a href="{% url 'wordbrowser:book' row.key %}"><i>{{ row.title }}</i></a> <span class="rw-meta">{{ row.author }}</span>{% else %}<a href="{% url 'wordbrowser:books' %}?q={{ row.author|urlencode }}">{{ row.author }}</a> <span class="rw-meta">{{ row.works }} books</span>{% endif %}</h2>
+    <p class="rw-marks">{% for w in row.words %}<a href="{% url 'wordbrowser:word' w %}">{{ w }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}

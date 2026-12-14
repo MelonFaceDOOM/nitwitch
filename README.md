@@ -264,6 +264,8 @@ is in Postgres.
 
 - Pages:
   - `/rarewords/`: the library's numbers, a word finder and a book finder (suggestions as you type, from `api/suggest/`), a word of the day, and short lists to explore.
+  - `words/periods/`, `words/changed/` (and `words/changed/new/`), `books/classics/`, `books/authors/`: words typical of a period, lost and new words, and the words that mark a classic or a writer. They come from the release's `explore.sqlite`; without it these pages are 404 and the landing page leaves the sections out. The classics and writers shown are listed in `wordbrowser/explore.py`.
+  - `about/progress/`: how far the books have been checked, by source.
   - `/rarewords/words/`: every headword, phrase and old meaning, searched and paged on the server.
   - `/rarewords/books/`: every book.
   - `/rarewords/<book>/` and `/rarewords/word/<word>/`: one book, one word.

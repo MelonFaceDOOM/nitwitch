@@ -2497,7 +2497,7 @@ div.article-center {
 }
 
 /* how far the books are checked: one row a source, one column a check */
-.rw-progress-intro { margin: 0 0 13px; max-width: 46em; }
+.rw-progress-intro { margin: 13px 0; max-width: 46em; }
 .rw-progress-scroll { overflow-x: auto; }
 .rw-progress-table {
   width: 100%;
@@ -2541,6 +2541,8 @@ div.article-center {
 .rw-progress-table tfoot td { border-top: 2px solid var(--muted); padding-top: 0; font-weight: 600; }
 .rw-progress-left { margin: 13px 0; }
 .rw-progress-pipeline { margin: 0 0 13px; padding-left: 18px; line-height: 26px; }
+.rw-progress-why { display: block; color: var(--muted); }
+.rw-progress-teaser { margin: 0; padding: 0 4px; color: var(--muted); }
 .rw-progress-key {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -2587,6 +2589,46 @@ div.article-center {
   font-size: 17px;
 }
 
+/* words in groups: by period, lost and new, by classic and author */
+.rw-group-about { margin: 0 0 13px; max-width: 46em; color: var(--muted); }
+.rw-group-more { margin: 13px 0 0; }
+.rw-group-more a + a { margin-left: 18px; }
+.rw-period-nav { margin: 13px 0 0; }
+.rw-period-nav .rw-seg { flex-wrap: wrap; }
+.rw-periods {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 26px;
+}
+.rw-changed,
+.rw-marks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px 39px;
+}
+.rw-changed-rows { list-style: none; margin: 0; padding: 0; }
+.rw-changed-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 6.5em;
+  align-items: center;
+  column-gap: 13px;
+  padding: 3px 0;
+  line-height: 26px;
+}
+.rw-changed-rows a,
+.rw-marks a { font-family: var(--serif); font-size: 17px; }
+.rw-changed-n { color: var(--muted); font-size: 14px; white-space: nowrap; text-align: right; }
+.rw-changed-gloss { grid-column: 1 / -1; line-height: 22px; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.rw-spark { display: block; max-width: 100%; }
+.rw-spark rect { fill: var(--mn-accent); }
+.rw-marks { margin: 0; line-height: 26px; }
+.rw-marks-row { padding: 10px 0; border-top: 1px solid var(--rule); }
+.rw-marks-row:first-child { border-top: none; padding-top: 0; }
+.rw-marks-row .rw-h3 .rw-meta { font-weight: 400; margin-left: 6px; }
+.rw-reveal summary { cursor: pointer; color: var(--muted); line-height: 26px; }
+.rw-reveal p { margin: 0; }
+.rw-book-marks { margin: 13px 0 6px; }
+
 @media (max-width: 700px) {
   /* each tab takes a third of the row, its count under its name */
   .rw-ftabs {
@@ -2631,9 +2673,22 @@ div.article-center {
     border-left: none;
   }
   .rw-find,
-  .rw-explore {
+  .rw-explore,
+  .rw-changed,
+  .rw-marks-grid {
     grid-template-columns: 1fr;
   }
+  .rw-periods {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rw-group-more a + a { display: block; margin-left: 0; }
+  .rw-changed-rows li {
+    /* the chart gives way to a long word */
+    grid-template-columns: minmax(min-content, 1fr) minmax(0, 60px) 6em;
+    column-gap: 8px;
+  }
+  .rw-changed-rows a { overflow-wrap: normal; }
+  .rw-spark { width: 100%; }
 }
 
 .rw-entries {

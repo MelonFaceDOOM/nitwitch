@@ -33,6 +33,7 @@ GREY = '#6b6257'
 LANES = 4                # coloured lanes; further meanings share one grey lane
 BOOKS_SHOWN = 6          # books listed under a meaning before "All N books"
 THIN = 5                 # spans with fewer books in the library are hatched
+COVERED = 100            # spans with this many books set the bars' scale when the others would flatten them
 SPAN = 25                # years per bar, as in rarewords.words.timeline
 NONE = '\0none'          # group key: uses no listed definition fits
 BOOKS_READ = 300         # books a word page reads (most uses first); the rest are counted, not listed
@@ -209,13 +210,20 @@ def _pct(value: float) -> str:
     return f'{value:.2f}%'
 
 
-def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, every_book: bool) -> dict | None:
+def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, every_book: bool,
+           text_only: bool = False) -> dict | None:
     """Rows, each a whole unit: two for the bars, one per lane, one for the axis.
 
     The lanes of dots are drawn only when ``every_book`` is read and there
     are at most ``DOTS_MAX`` dots; otherwise the chart is bars only.
     Horizontal positions are percentages, so the chart fits any width
-    without scaling its rows or dots."""
+    without scaling its rows or dots. ``text_only``: the scans are left out
+    of this word's figures, so the library's books are those with text.
+
+    A few early books can use a word hundreds of times as often as all later
+    ones ("fro" was "from" to Chaucer). Where they would flatten the rest,
+    the bars are scaled to the spans with ``COVERED`` books or more, and a
+    bar too tall for that is drawn broken, its figure in the caption."""
     if len(groups) > LANES + 1:
         lanes = [*({'groups': [g]} for g in groups[:LANES]), {'groups': groups[LANES:]}]
     else:
@@ -262,23 +270,28 @@ def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, e
     height = bars + len(lanes) * U + U
     spans = []
     peak = max((t['per_million'] for t in timeline), default=0) or 1
+    covered = max((t['per_million'] for t in timeline if t['library_books'] >= COVERED), default=0)
+    broken = peak if covered and peak > 3 * covered else 0
+    if broken:
+        peak = covered * 1.5
     for t in timeline:
         start, end = max(t['from'], lo), min(t['to'] + 1, hi)
         if end <= start:
             continue
-        h = max(2.0, t['per_million'] / peak * (bars - 6)) if t['per_million'] else 0
+        h = max(2.0, min(1, t['per_million'] / peak) * (bars - 6)) if t['per_million'] else 0
         spans.append({
             'x': _pct(x(start) + .15), 'w': _pct(x(end) - x(start) - .3),
-            'thin': t['library_books'] < THIN, 'h': f'{h:.1f}' if h else '', 'y': f'{bars - h:.1f}',
+            'broken': t['per_million'] > peak, 'thin': t['library_books'] < THIN, 'h': f'{h:.1f}' if h else '', 'y': f'{bars - h:.1f}',
             'title': f"{t['from']}–{t['to']}: {t['per_million']} per million words; "
-                     f"{plural(t['books'], 'book')} of {t['library_books']} in the library",
+                     f"{plural(t['books'], 'book')} of {t['library_books']} {'with text' if text_only else 'in the library'}",
         })
 
     step = next(step for step in (50, 100, 200, 500, 1000) if (hi - lo) / step <= 10)  # at most ten labels
     axis = height - U
     ticks = [{'x': _pct(x(year)), 'year': library.year_text(year)} for year in range(-(-lo // step) * step, hi + 1, step)]
     return {
-        'id': chart_id, 'lanes': lanes, 'dots': dots, 'no_dots': no_dots, 'height': height, 'hatch_height': height - U,
+        'id': chart_id, 'lanes': lanes, 'dots': dots, 'no_dots': no_dots, 'text_only': text_only, 'broken': f'{broken:,.0f}' if broken >= 10 else f'{broken:.1f}' if broken else '',
+        'height': height, 'hatch_height': height - U, 'broken_height': bars - 15,
         'rules': [bars + i * U + .5 for i in range(len(lanes) + 1)],
         'spans': spans, 'ticks': ticks, 'axis': axis, 'axis_text': axis + 19,
         'tick_end': axis + 5,
@@ -309,7 +322,7 @@ def _summary(rare: dict | None, old: dict | None) -> str:
 
 
 def _section(groups: list[dict], timeline: list[dict], chart_id: str, what: str,
-             totals: dict | None = None) -> dict | None:
+             totals: dict | None = None, left_out: dict | None = None) -> dict | None:
     """One part of the page. With ``totals`` (the rare-word part) it is there
     even with no groups: a word only books known by word counts use."""
     if not groups and not totals:
@@ -325,8 +338,17 @@ def _section(groups: list[dict], timeline: list[dict], chart_id: str, what: str,
         'listed': len(rows),
         'uses': totals['uses'] if totals else sum(r['count'] for r in rows.values()),
         'years': totals['years'] if totals else _years(list(rows.values())),
-        'chart': _chart(groups, timeline, chart_id, what, every_book=len(rows) >= with_text),
+        'left_out': left_out,
+        'chart': _chart(groups, timeline, chart_id, what, every_book=len(rows) >= with_text, text_only=bool(left_out)),
     }
+
+
+def _left_out(found: dict | None) -> dict | None:
+    """Why the scans are not counted for a word: they take phrases apart, so "to-morrow" counts there as "morrow"."""
+    if not found:
+        return None
+    return {'scans': library.percent(found['share_counts']), 'text': library.percent(found['share_text']),
+            'from': found['from'], 'to': found['to']}
 
 
 def _keys(store, slugs: set[str]) -> dict[str, str]:
@@ -359,7 +381,8 @@ def _build(ver: str, lemma: str) -> dict | None:
         span = _span(min(first), max(last)) if first and last else ''
         rare = _section(_rare_groups(page), page['timeline'], 'rare', 'use',
                         {'books': page['totals']['books'], 'with_text': with_text,
-                         'uses': page['totals']['uses'], 'years': span})
+                         'uses': page['totals']['uses'], 'years': span},
+                        _left_out(page.get('scans_left_out')))
     if rare:
         rare['phrase'] = all(entry['list'] == 'phrases' for entry in summary['lists'])
         states = {r['slug']: r['state'] for g in rare['groups'] for r in g['rows']}

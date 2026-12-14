@@ -13,7 +13,7 @@ from django.views.decorators.http import condition, require_GET
 
 from guard.limits import rate_limit
 
-from . import browse, library, wordpage
+from . import browse, explore, library, wordpage
 
 # The library only changes on deploy, and every API address carries its
 # version (?v=), so responses can be cached hard.
@@ -72,9 +72,11 @@ def index(request):
         overview = browse.overview()
         day = browse.word_of_the_day(timezone.localdate())
         progress = browse.progress()
+        groups = explore.landing(timezone.localdate())
     except library.Unavailable:
         return _unavailable(request)
     return render(request, 'wordbrowser/index.html', {
+        'groups': groups,
         'overview': overview,
         'day': day,
         'progress': progress,
@@ -159,6 +161,7 @@ def book(request, key):
     try:
         found, canonical = library.find_book(key)
         ver = library.version()
+        marks = explore.book_words(found['slug']) if found and found['kind'] != 'counts' else []
     except library.Unavailable:
         return _unavailable(request)
     if found is None:
@@ -198,6 +201,7 @@ def book(request, key):
     }
     return render(request, 'wordbrowser/book.html', {
         'book': found,
+        'marks': marks,
         'tabs': tabs,
         'presets': PRESETS,
         'config': config,
@@ -229,7 +233,7 @@ def word(request, lemma):
                  for name, label in wordpage.BOOKS_ORDERS.items()]
         kinds = [{'label': label, 'active': name == books['kind'],
                   'url': _query_url(request, kind=name or None) + '#books'}
-                 for name, label in wordpage.BOOKS_KINDS.items()]
+                 for name, label in wordpage.BOOKS_KINDS.items()] if not found['rare']['left_out'] else []  # all have text
     return render(request, 'wordbrowser/word.html', {
         'word': found,
         'books': books,
@@ -248,6 +252,74 @@ def word(request, lemma):
 @cache_control(public=True, max_age=PAGE_MAX_AGE)
 def credits(request):
     return render(request, 'wordbrowser/credits.html', {})
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def progress(request):
+    """How many books there are from each source and how far each has been checked."""
+    try:
+        found = browse.progress()
+    except library.Unavailable:
+        return _unavailable(request)
+    return render(request, 'wordbrowser/progress.html', {'progress': found})
+
+
+# ------------------------------------------------------------------ words in groups
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def periods(request, period=None):
+    """The words typical of one period; the first from 1800 on when none is named."""
+    try:
+        found = explore.groups()
+    except library.Unavailable:
+        return _unavailable(request)
+    if not found or not found['periods']:
+        raise Http404('This release has no periods.')
+    shown = next((p for p in found['periods'] if (p['key'] == period if period else p['novels'])), None)
+    if shown is None:
+        if period:
+            raise Http404('No such period.')
+        shown = found['periods'][0]
+    return render(request, 'wordbrowser/periods.html', {'periods': found['periods'], 'shown': shown})
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def changed(request, which):
+    """Words that went out of use since the 1800s, and words that came in."""
+    try:
+        found = explore.groups()
+    except library.Unavailable:
+        return _unavailable(request)
+    if not found or not found[which]:
+        raise Http404('This release has no such words.')
+    return render(request, 'wordbrowser/changed.html', {'found': found, 'which': which, 'rows': found[which]})
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def classics(request):
+    try:
+        rows = explore.classics()
+    except library.Unavailable:
+        return _unavailable(request)
+    if not rows:
+        raise Http404('This release has no such words.')
+    return render(request, 'wordbrowser/marks.html', {'which': 'classics', 'rows': rows})
+
+
+@require_GET
+@cache_control(public=True, max_age=PAGE_MAX_AGE)
+def authors(request):
+    try:
+        rows = explore.authors()
+    except library.Unavailable:
+        return _unavailable(request)
+    if not rows:
+        raise Http404('This release has no such words.')
+    return render(request, 'wordbrowser/marks.html', {'which': 'authors', 'rows': rows})
 
 
 # ------------------------------------------------------------------ crawlers
@@ -285,8 +357,14 @@ def sitemap(request, kind, n):
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     if kind == 'books' and n == 1:
+        groups = explore.groups()
+        grouped = [reverse('wordbrowser:period', args=[p['key']]) for p in groups['periods']] if groups else []
+        grouped += [reverse(f'wordbrowser:{name}') for name in ('lost', 'new') if groups and groups[name]]
+        grouped += [reverse(f'wordbrowser:{name}') for name, rows in (('classics', explore.classics()), ('authors', explore.authors())) if rows]
+        lines += [f'<url><loc>{escape(base + path)}</loc></url>' for path in grouped]
         lines += [f'<url><loc>{escape(base + reverse(name))}</loc></url>'
-                  for name in ('wordbrowser:index', 'wordbrowser:words', 'wordbrowser:books', 'wordbrowser:credits')]
+                  for name in ('wordbrowser:index', 'wordbrowser:words', 'wordbrowser:books',
+                               'wordbrowser:progress', 'wordbrowser:credits')]
     lines += [f'<url><loc>{escape(base + path)}</loc></url>' for path in paths]
     lines.append('</urlset>')
     return HttpResponse('\n'.join(lines), content_type='application/xml; charset=utf-8')
