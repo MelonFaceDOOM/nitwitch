@@ -529,6 +529,9 @@ class PublishRelease(Publish):
         # The site's own setting is the one that counts: --library must name it.
         setting = s.read(f'cd {q(s.path(a.site))} && {py} manage.py shell -c '
                          + shlex.quote('from django.conf import settings; print(settings.RAREWORDS_LIBRARY)'))
+        if setting is not None:
+            # Django 5.2's shell first prints "N objects imported automatically"; the value is the last line.
+            setting = (setting.strip().splitlines() or [''])[-1]
         if setting is not None and setting.strip() != s.path(a.library):
             raise Failed(f'the site reads RAREWORDS_LIBRARY={setting.strip()}, not {s.path(a.library)}; '
                          'pass --library with the same path, or set it in the site\'s .env first')
