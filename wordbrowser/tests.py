@@ -194,6 +194,9 @@ class BrowserTests(TestCase):
         self.assertContains(response, reverse('wordbrowser:words'))
         self.assertContains(response, reverse('wordbrowser:books'))
         self.assertNotContains(response, 'keats_poems')
+        self.assertNotContains(response, 'rw-stats')  # the figures are on the progress page
+        self.assertContains(response, f'href="{reverse("wordbrowser:words")}?sort=rarest">Rarest</a>')
+        self.assertContains(response, f'href="{reverse("wordbrowser:words")}?list=senses">Changed meaning</a>')
 
     def test_words_page(self):
         response = self.client.get(reverse('wordbrowser:words'))
@@ -240,7 +243,8 @@ class BrowserTests(TestCase):
         found = self.client.get(reverse('wordbrowser:books'), {'written': '1800s'}).context['found']
         self.assertEqual([r['key'] for r in found['rows']], ['moby-dick'])
         found = self.client.get(reverse('wordbrowser:books'), {'sort': 'author'}).context['found']
-        self.assertEqual([r['key'] for r in found['rows']], ['poems', 'moby-dick', 'poems-keats'])
+        # By surname (rarewords a90ba45 and later): Dickinson, Keats, Melville.
+        self.assertEqual([r['key'] for r in found['rows']], ['poems', 'poems-keats', 'moby-dick'])
         found = self.client.get(reverse('wordbrowser:books'), {'sort': 'words'}).context['found']
         self.assertEqual(found['rows'][0]['key'], 'moby-dick')
 
@@ -273,6 +277,7 @@ class BrowserTests(TestCase):
         self.assertIn(day['lemma'], ('gossamer', 'leviathan'))
         self.assertEqual(day['hit'].lower().rstrip('s'), day['lemma'])
         self.assertNotIn('Gutenberg', day['before'] + day['hit'] + day['after'])
+        self.assertNotIn('word counts', day['summary'])  # gossamer's scan is left out of the short summary
 
     def test_reserved_keys(self):
         self.assertTrue(library.RESERVED_KEYS >= {'words', 'books'})
@@ -640,6 +645,7 @@ class LaterBooksTests(TestCase):
         self.assertNotContains(home, 'rw-progress-table')
         self.assertTrue(reverse('wordbrowser:progress').startswith('/rarewords/about/'))  # a book is called "progress"
         response = self.client.get(reverse('wordbrowser:progress'))
+        self.assertContains(response, '<dd>old meanings</dd>')  # the library's figures, moved from the landing page
         progress = response.context['progress']
         rows = {row['label']: row for row in progress['rows']}
         self.assertEqual(list(rows)[-1], 'HathiTrust scans')  # scans after the books with text

@@ -9,6 +9,13 @@
     <h1>How far the books are checked</h1>
     {% if progress.as_of %}<p class="mn-subhead">As of {{ progress.as_of }}</p>{% endif %}
   </header>
+  <dl class="rw-stats">
+    <div><dt>{{ overview.fmt.books }}</dt><dd>books</dd></div>
+    <div><dt>{{ overview.years }}</dt><dd>written</dd></div>
+    <div><dt>{{ overview.fmt.words }}</dt><dd>rare words</dd></div>
+    <div><dt>{{ overview.fmt.phrases }}</dt><dd>phrases</dd></div>
+    <div><dt>{{ overview.fmt.senses }}</dt><dd>old meanings</dd></div>
+  </dl>
   <p class="rw-progress-intro">Every book is read for its rare words as it comes in. The checks after that use a language model,
     so they are done a batch at a time, the most-read books first.</p>
   <div class="rw-progress-scroll">

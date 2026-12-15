@@ -300,14 +300,15 @@ def _chart(groups: list[dict], timeline: list[dict], chart_id: str, what: str, e
 
 # ---------------------------------------------------------------------- page
 
-def _summary(rare: dict | None, old: dict | None) -> str:
+def _summary(rare: dict | None, old: dict | None, counted: bool = True) -> str:
+    """One or two sentences on the word; counted=False leaves out how many books are known by word counts."""
     parts = []
     if rare:
         what = 'A phrase' if rare['phrase'] else 'A rare word'
         meanings = sum(1 for g in rare['groups'] if not g['none'] and not g.get('general'))
         when = f", {rare['years']}" if rare['years'] else ''
-        counted = f" ({rare['by_counts']:,} of them known by word counts)" if rare['by_counts'] else ''
-        parts.append(f"{what}, used {plural(rare['uses'], 'time')} in {plural(rare['books'], 'book')}{counted}{when}"
+        by_counts = f" ({rare['by_counts']:,} of them known by word counts)" if counted and rare['by_counts'] else ''
+        parts.append(f"{what}, used {plural(rare['uses'], 'time')} in {plural(rare['books'], 'book')}{by_counts}{when}"
                      + (f", in {plural(meanings, 'meaning')}." if meanings > 1 else '.'))
     if old:
         when = f", {old['years']}" if old['years'] else ''
@@ -406,6 +407,7 @@ def _build(ver: str, lemma: str) -> dict | None:
         'known': page['known'] if rare else None,
         'everyday': bool(old) and not rare,
         'summary': _summary(rare, old),
+        'short_summary': _summary(rare, old, counted=False),
         'rare': rare,
         'old': old,
         'places': places,

@@ -480,7 +480,7 @@ def _word_of_the_day(ver: str, day: datetime.date) -> dict | None:
             continue
         found = _first_sentence(lemma, page)
         if found:
-            return {'lemma': lemma, 'known': page['known'], 'summary': page['summary'], 'day': day, **found}
+            return {'lemma': lemma, 'known': page['known'], 'summary': page['short_summary'], 'day': day, **found}
     return None
 
 

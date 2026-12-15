@@ -11,13 +11,6 @@
     <h1>Rare words</h1>
     <p class="mn-subhead">The rare words, unusual phrases and old meanings in classic books, each with the sentences it is used in.</p>
   </header>
-  <dl class="rw-stats">
-    <div><dt>{{ overview.fmt.books }}</dt><dd>books</dd></div>
-    <div><dt>{{ overview.years }}</dt><dd>written</dd></div>
-    <div><dt>{{ overview.fmt.words }}</dt><dd>rare words</dd></div>
-    <div><dt>{{ overview.fmt.phrases }}</dt><dd>phrases</dd></div>
-    <div><dt>{{ overview.fmt.senses }}</dt><dd>old meanings</dd></div>
-  </dl>
 </section>
 
 <section class="mn-panel rw-find">
@@ -57,7 +50,7 @@
 
 {% if groups.periods %}
 <section class="mn-panel">
-  <h2 class="rw-h2">Words of their time</h2>
+  <h2 class="rw-h2"><a href="{% url 'wordbrowser:periods' %}">Words of their time</a></h2>
   <p class="rw-group-about">The rare words that mark out each period’s books.</p>
   <div class="rw-periods">
     {% for period in groups.periods %}
@@ -67,7 +60,6 @@
     </div>
     {% endfor %}
   </div>
-  <p class="rw-group-more"><a href="{% url 'wordbrowser:periods' %}">More words of each period &rarr;</a></p>
 </section>
 {% endif %}
 
@@ -77,14 +69,12 @@
   <p class="rw-group-about">The share of novels that use a word, in the 1800s and since {{ groups.since }}.</p>
   <div class="rw-changed">
     {% if groups.lost %}<div>
-      <h3 class="rw-h3">Gone out of use</h3>
+      <h3 class="rw-h3"><a href="{% url 'wordbrowser:lost' %}">Gone out of use</a></h3>
       {% include "wordbrowser/_changed.html" with rows=groups.lost %}
-      <p class="rw-group-more"><a href="{% url 'wordbrowser:lost' %}">More lost words &rarr;</a></p>
     </div>{% endif %}
     {% if groups.new %}<div>
-      <h3 class="rw-h3">Come into use</h3>
+      <h3 class="rw-h3"><a href="{% url 'wordbrowser:new' %}">Come into use</a></h3>
       {% include "wordbrowser/_changed.html" with rows=groups.new %}
-      <p class="rw-group-more"><a href="{% url 'wordbrowser:new' %}">More new words &rarr;</a></p>
     </div>{% endif %}
   </div>
 </section>
@@ -112,17 +102,17 @@
   <h2 class="rw-h2">Explore</h2>
   <div class="rw-explore">
     <div>
-      <h3 class="rw-h3">Rarest</h3>
+      <h3 class="rw-h3"><a href="{% url 'wordbrowser:words' %}?sort=rarest">Rarest</a></h3>
       <p class="rw-meta">known by almost no one</p>
       <ul class="rw-links">{% for lemma in overview.rarest %}<li><a href="{% url 'wordbrowser:word' lemma %}">{{ lemma }}</a></li>{% endfor %}</ul>
     </div>
     <div>
-      <h3 class="rw-h3">Everywhere</h3>
+      <h3 class="rw-h3"><a href="{% url 'wordbrowser:words' %}">Everywhere</a></h3>
       <p class="rw-meta">rare today, in the most books</p>
       <ul class="rw-links">{% for lemma in overview.everywhere %}<li><a href="{% url 'wordbrowser:word' lemma %}">{{ lemma }}</a></li>{% endfor %}</ul>
     </div>
     <div>
-      <h3 class="rw-h3">Changed meaning</h3>
+      <h3 class="rw-h3"><a href="{% url 'wordbrowser:words' %}?list=senses">Changed meaning</a></h3>
       <p class="rw-meta">everyday words, old senses</p>
       <ul class="rw-links">{% for lemma in overview.changed %}<li><a href="{% url 'wordbrowser:word' lemma %}">{{ lemma }}</a></li>{% endfor %}</ul>
     </div>

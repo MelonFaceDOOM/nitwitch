@@ -260,9 +260,10 @@ def progress(request):
     """How many books there are from each source and how far each has been checked."""
     try:
         found = browse.progress()
+        overview = browse.overview()
     except library.Unavailable:
         return _unavailable(request)
-    return render(request, 'wordbrowser/progress.html', {'progress': found})
+    return render(request, 'wordbrowser/progress.html', {'progress': found, 'overview': overview})
 
 
 # ------------------------------------------------------------------ words in groups

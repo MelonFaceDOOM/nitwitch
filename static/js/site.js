@@ -76,4 +76,12 @@
   // Lists that fill in after load (rare words) change heights.
   new MutationObserver(later).observe(document.body, { childList: true, subtree: true });
   if (document.fonts) document.fonts.ready.then(snap);
+
+  // Firefox (seen in 162) leaves bands of a long rare words page blank for a
+  // few seconds when Back brings it out of its back-forward cache. An unload
+  // listener keeps these pages out of that cache in Firefox only, so Back
+  // loads them again, from the HTTP cache, and they are drawn whole.
+  if (/\bFirefox\//.test(navigator.userAgent) && document.querySelector('.rw')) {
+    window.addEventListener('unload', () => {});
+  }
 })();

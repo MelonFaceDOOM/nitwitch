@@ -507,6 +507,31 @@ location /static/ {
 then `sudo nginx -t && sudo systemctl reload nginx`. Keep whatever `alias`
 line is already there; only `expires` and `add_header` are new.
 
+### Open items (later)
+
+Decided or noticed while the first release folder (`scale-10`) was checked,
+2026-12-15. None of these blocks a release.
+
+- **Writers' names, left as they are (the owner's decision, 2026-12-15).**
+  - Pairs of names that may be one writer are not merged. The rarewords repo lists 228 candidates in `data/same-writer-candidates.tsv`; agreed pairs would go in `rarewords/same_writer.tsv`.
+  - 84 names (113 books) still show letters the catalogue lost ("??", "?_"), because no whole name fits them.
+  - About 127 names keep a comma as their source has them.
+  - A few names the reader could not parse sort first by author ("1st Baron Sir William…", "A-chʻeng").
+  - Titles are filed without "The/A/An" only, not "Le" or "Der".
+- **Authors page count.** `books/authors/` shows each writer's count of
+  books from `author_marks` (books with text), but links to a title-or-author
+  search that finds more (Mark Twain: 145 against 235). Show the search's count,
+  or link to the writer's own books.
+- **HathiTrust links.** Check the link formats on a few scan pages by hand.
+- **Disk.** Move the library to `/mnt/md0` only if a release passes about
+  70 GB or the NVMe disk has less than about 100 GB free.
+- **Firefox back-forward cache.** `static/js/site.js` keeps rare words pages
+  out of Firefox's back-forward cache, because Firefox 162 left parts of a
+  long page blank after Back. Take it out once Firefox draws them whole.
+- **A test that depends on the time of day.**
+  `nitwitch.tests.TitleTests.test_article_shows_date_without_clock_time`
+  fails when the UTC date differs from the local one.
+
 ## Python 3.12 on the server
 
 Ubuntu 22.04 ships Python 3.10. `requirements.txt` works on both; `rarewords`
